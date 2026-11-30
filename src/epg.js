@@ -4,10 +4,21 @@ import { normalize, stripTags, text, xmlDecode, xmlEscape } from "./util.js";
 
 const EPG_QUALITY_SUFFIXES = new Set(["hd", "fhd", "uhd", "4k", "sd", "hevc", "h264", "h265", "1080p", "720p", "2160p"]);
 
+const EPG_COUNTRY_PREFIXES = new Set(["pt", "uk", "gb", "usa"]);
+
+// Deliberate brand equivalents for guides that label the same channel
+// differently ("Benfica TV", "BTV", "SL Benfica TV", "PT| BTV 1 HD").
+const EPG_BRAND_EQUIVALENTS = [
+  [/^(?:sl )?(?:benfica tv|btv)(?: 1)?$/, "benfica tv"],
+];
+
 function relaxedChannelName(value) {
   const parts = normalize(value).split(" ").filter(Boolean);
+  while (parts.length > 1 && EPG_COUNTRY_PREFIXES.has(parts[0])) parts.shift();
   while (parts.length > 1 && EPG_QUALITY_SUFFIXES.has(parts.at(-1))) parts.pop();
-  return parts.join(" ");
+  const joined = parts.join(" ");
+  for (const [re, canonical] of EPG_BRAND_EQUIVALENTS) if (re.test(joined)) return canonical;
+  return joined;
 }
 
 function addUniqueName(map, key, id) {
