@@ -39,7 +39,7 @@ export const config = {
   xmltvFetchTimeoutMs: intEnv("XMLTV_FETCH_TIMEOUT_MS", 5 * 60 * 1000),
   playlistFetchTimeoutMs: intEnv("PLAYLIST_FETCH_TIMEOUT_MS", 30 * 60 * 1000),
   playlistMaxLineLength: intEnv("PLAYLIST_MAX_LINE_LENGTH", 4 * 1024 * 1024),
-  qualityOrder: String(process.env.DEFAULT_QUALITY_ORDER || "HD,FHD,UHD,SD,UNKNOWN")
+  qualityOrder: String(process.env.DEFAULT_QUALITY_ORDER || "FHD,HD,UHD,SD,UNKNOWN")
     .split(",").map((x) => x.trim().toUpperCase()).filter(Boolean),
 
   streamProxy: {

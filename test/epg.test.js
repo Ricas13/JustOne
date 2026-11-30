@@ -211,3 +211,12 @@ test("relaxed EPG names fail closed when the stripped name is ambiguous", () => 
   assert.doesNotMatch(xml, /HD Show|SD Show/);
   assert.equal(channels[0].epg, null);
 });
+
+test("Benfica TV matches provider guides that label it BTV or SL Benfica TV", () => {
+  for (const guideName of ["BTV", "SL Benfica TV", "Benfica TV HD", "PT| BTV 1 HD"]) {
+    const parsed = parseXmlTv(`<?xml version="1.0"?><tv><channel id="g1"><display-name>${guideName}</display-name></channel><programme start="20990101000000 +0000" stop="20990101010000 +0000" channel="g1"><title>Jogo</title></programme></tv>`);
+    const channels = [{ id: "btv", key: "benfica tv", tvgId: "justone.btv", name: "Benfica TV", logo: "", aliasNames: ["PT| BTV 1 HD"], variants: [{ originalTvgId: "nomatch" }] }];
+    const xml = enrichAndBuildGuide(channels, [{ id: "guide", name: "Guide", parsed }], {});
+    assert.match(xml, /channel="justone\.btv"[\s\S]*<title>Jogo<\/title>|<title>Jogo<\/title>/, guideName);
+  }
+});
