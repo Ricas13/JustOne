@@ -234,3 +234,25 @@ test("a bare BTV guide channel with a Portuguese id still matches Benfica TV", (
   const xml = enrichAndBuildGuide(channels, [{ id: "guide", name: "Guide", parsed }], {});
   assert.match(xml, /<title>Jogo<\/title>/);
 });
+
+test("a provider tvg-id shared by differently-numbered channels is not trusted", () => {
+  const parsed = parseXmlTv(`<?xml version="1.0"?><tv><channel id="a7tv.ro"><display-name>A7 TV</display-name></channel><channel id="ps3.ro"><display-name>Prima Sport 3</display-name></channel>
+    <programme start="20990101000000 +0000" stop="20990101010000 +0000" channel="a7tv.ro"><title>Step by Step</title></programme>
+    <programme start="20990101000000 +0000" stop="20990101010000 +0000" channel="ps3.ro"><title>Fotbal</title></programme></tv>`);
+  const mk = (n, tvg) => ({ id: `ps${n}`, key: `prima sport ${n}`, tvgId: `justone.ps${n}`, name: `Prima Sport ${n}`, logo: "", aliasNames: [], variants: [{ originalTvgId: tvg, name: `RO| PRIMA SPORT ${n} HD` }] });
+  const channels = [mk(1, "a7tv.ro"), mk(2, "a7tv.ro"), mk(3, "a7tv.ro")];
+  const xml = enrichAndBuildGuide(channels, [{ id: "guide", name: "Guide", parsed }], {});
+  assert.doesNotMatch(xml, /Step by Step/);
+  const ps3 = /<programme[^>]*channel="justone\.ps3"[\s\S]*?<\/programme>/.exec(xml);
+  assert.match(ps3?.[0] || "", /Fotbal/);
+  assert.equal(channels[0].epg, null);
+});
+
+test("a tvg-id used by a single channel (or by regional siblings) is still trusted", () => {
+  const parsed = parseXmlTv(`<?xml version="1.0"?><tv><channel id="a7tv.ro"><display-name>A7 TV</display-name></channel>
+    <programme start="20990101000000 +0000" stop="20990101010000 +0000" channel="a7tv.ro"><title>Step by Step</title></programme></tv>`);
+  const one = [{ id: "x", key: "prima sport 1", tvgId: "justone.x", name: "Prima Sport 1", logo: "", aliasNames: [], variants: [{ originalTvgId: "a7tv.ro", name: "RO| PRIMA SPORT 1 HD" }] }];
+  assert.match(enrichAndBuildGuide(one, [{ id: "guide", name: "Guide", parsed }], {}), /Step by Step/);
+  const regional = ["East", "West"].map((r) => ({ id: r, key: `sportsnet ${r}`, tvgId: `justone.${r}`, name: `Sportsnet ${r}`, logo: "", aliasNames: [], variants: [{ originalTvgId: "a7tv.ro", name: `Sportsnet ${r}` }] }));
+  assert.match(enrichAndBuildGuide(regional, [{ id: "guide", name: "Guide", parsed }], {}), /Step by Step/);
+});

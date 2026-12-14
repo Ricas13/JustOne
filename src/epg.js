@@ -372,6 +372,52 @@ function generatedEventProgramme(channel) {
   ].filter(Boolean).join("\n");
 }
 
+function numberedName(name) {
+  const m = /^(.*?)\s*(\d+)$/.exec(normalize(name));
+  return m && m[1] ? { base: m[1].trim(), number: m[2] } : null;
+}
+
+// Some providers stamp one tvg-id on several different numbered channels
+// ("Prima Sport 1".."5" all carrying "a7tv.ro"). Trusting that id gives every
+// one of them the same, wrong, schedule. When one guide channel is claimed by
+// two or more numbered siblings with different numbers, the id is unreliable
+// for those channels, so id-only candidates for it are dropped (name matches
+// and guide channels whose own name matches the channel are kept).
+export function unreliableIdCandidates(channels, candidatesByChannel) {
+  const claims = new Map(); // guide key -> Map(base -> Map(number -> channel))
+  for (const channel of channels) {
+    if (channel.referenceKind === "event") continue;
+    const numbered = numberedName(channel.name);
+    if (!numbered) continue;
+    for (const hit of candidatesByChannel.get(channel.id) || []) {
+      if (hit.matchKind !== "id") continue;
+      const key = `${hit.doc.id}|${hit.sourceId}`;
+      const bases = claims.get(key) || new Map();
+      const numbers = bases.get(numbered.base) || new Map();
+      numbers.set(numbered.number, channel);
+      bases.set(numbered.base, numbers);
+      claims.set(key, bases);
+    }
+  }
+  const drop = new Map(); // channel id -> Set(guide key)
+  for (const [key, bases] of claims) {
+    for (const numbers of bases.values()) {
+      if (numbers.size < 2) continue;
+      for (const channel of numbers.values()) {
+        const set = drop.get(channel.id) || new Set();
+        set.add(key);
+        drop.set(channel.id, set);
+      }
+    }
+  }
+  return drop;
+}
+
+function guideNameMatchesChannel(channel, meta) {
+  const wanted = new Set([channel.name, ...(channel.aliasNames || [])].filter(Boolean).map((n) => relaxedChannelName(n)));
+  return (meta?.display || []).some((name) => wanted.has(relaxedChannelName(name)));
+}
+
 export function enrichAndBuildGuide(channels, docs, overrides = {}, { dlhdReference = null } = {}) {
   const hits = new Map();
   const mergedProgrammes = new Map();
@@ -389,8 +435,14 @@ export function enrichAndBuildGuide(channels, docs, overrides = {}, { dlhdRefere
     rows.sort((a, b) => Number(a.start || 0) - Number(b.start || 0) || String(a.name || "").localeCompare(String(b.name || "")));
   }
 
+  const candidatesByChannel = new Map();
+  for (const channel of channels) candidatesByChannel.set(channel.id, findHits(channel, docs));
+  const unreliable = unreliableIdCandidates(channels, candidatesByChannel);
+
   for (const channel of channels) {
-    const candidates = findHits(channel, docs);
+    const dropKeys = unreliable.get(channel.id);
+    const candidates = (candidatesByChannel.get(channel.id) || []).filter((hit) =>
+      !(dropKeys?.has(`${hit.doc.id}|${hit.sourceId}`) && !guideNameMatchesChannel(channel, hit.meta)));
     const hit = candidates[0] || null;
     if (hit) {
       hits.set(channel.id, hit);
