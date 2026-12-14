@@ -5,10 +5,12 @@ import { normalize } from "./util.js";
 
 const QUALITY = new Set(["hd", "fhd", "uhd", "4k", "sd", "hevc", "h264", "h265", "1080p", "720p", "2160p"]);
 
+// Same channel, different spelling: "ESPN 2" / "ESPN2", "DAZN 1 (ES)" / "DAZN 1",
+// "Sport 1 +" / "Sport1+", HD/FHD variants. Those legitimately share a guide.
 function baseName(name) {
-  const parts = normalize(name).split(" ").filter(Boolean);
+  const parts = normalize(String(name).replace(/\([^)]*\)/g, " ")).split(" ").filter(Boolean);
   while (parts.length > 1 && QUALITY.has(parts.at(-1))) parts.pop();
-  return parts.join(" ");
+  return parts.join("").replace(/plus/g, "");
 }
 
 export function auditGuide(xml, { now = Date.now(), minHorizonHours = 12 } = {}) {
