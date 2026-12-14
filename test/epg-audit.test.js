@@ -23,3 +23,12 @@ test("audit can read the real generated JustOne guide", () => {
   assert.equal(r.total, 1);
   assert.equal(r.ok, 1);
 });
+
+test("audit ignores spelling variants of the same channel but keeps different ones", () => {
+  const t = ["A", "B", "C", "D"];
+  const xml = `<tv>${ch("a", "ESPN 2")}${ch("b", "ESPN2")}${ch("c", "DAZN 1 (ES)")}${ch("d", "DAZN 1")}${ch("e", "Sport 1 +")}${ch("f", "Sport1+")}${ch("g", "Racing UK")}${ch("h", "Racing TV")}${run(["a","b"], t)}${run(["c","d"], ["E","F","G","H"])}${run(["e","f"], ["I","J","K","L"])}${run(["g","h"], ["W","X","Y","Z"])}</tv>`;
+  const r = auditGuide(xml, { now: Date.parse("2098-12-31T00:00:00Z") });
+  const names = r.sharedSchedules.flat().map((x) => x.name);
+  assert.ok(!names.some((n) => /ESPN|DAZN|Sport/.test(n)), names.join());
+  assert.deepEqual(names.sort(), ["Racing TV", "Racing UK"]);
+});
