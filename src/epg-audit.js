@@ -12,7 +12,9 @@ function baseName(name) {
 }
 
 export function auditGuide(xml, { now = Date.now(), minHorizonHours = 12 } = {}) {
-  const parsed = parseXmlTv(xml);
+  // parseXmlTv deliberately refuses JustOne's own guide as upstream input; the
+  // audit only reads it, so neutralise the generator marker for this parse.
+  const parsed = parseXmlTv(String(xml).replace(/generator-info-name\s*=\s*("[^"]*"|'[^']*')/i, 'generator-info-name="epg-audit"'));
   const result = { total: 0, ok: 0, missing: [], placeholderOnly: [], shortHorizon: [], sharedSchedules: [] };
   const fingerprints = new Map();
 

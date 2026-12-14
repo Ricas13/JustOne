@@ -16,3 +16,10 @@ test("audit flags missing, placeholder-only and shared-schedule channels", () =>
   assert.equal(r.sharedSchedules.length, 1);
   assert.deepEqual(r.sharedSchedules[0].map((x) => x.name).sort(), ["BTV 1", "Benfica TV"]);
 });
+
+test("audit can read the real generated JustOne guide", () => {
+  const xml = `<?xml version="1.0"?><tv generator-info-name="JustOne Catalog">${ch("a", "One")}${run(["a"], ["P", "Q", "R", "S"])}</tv>`;
+  const r = auditGuide(xml, { now: Date.parse("2098-12-31T00:00:00Z") });
+  assert.equal(r.total, 1);
+  assert.equal(r.ok, 1);
+});
