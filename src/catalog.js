@@ -33,12 +33,20 @@ function report(onProgress, payload) {
   try { onProgress?.(payload); } catch (error) { console.warn("Refresh progress callback failed:", error.message); }
 }
 
+// Node's fetch rejects with a bare "fetch failed"; the real reason (DNS,
+// refused, TLS, timeout) is on error.cause. Surface it so diagnostics are useful.
+function describeFetchError(error) {
+  const cause = error?.cause;
+  const detail = cause?.code || cause?.message;
+  return detail && !String(error.message).includes(detail) ? `${error.message} (${detail})` : error.message;
+}
+
 async function fetchText(url, timeoutMs = config.fetchTimeoutMs) {
   const response = await fetch(url, {
     signal: timeoutSignal(timeoutMs),
     redirect: "follow",
     headers: { "user-agent": "Mozilla/5.0 JustOne Catalog", accept: "*/*" },
-  });
+  }).catch((error) => { throw new Error(describeFetchError(error)); });
   if (!response.ok) throw new Error(`HTTP ${response.status} ${response.statusText}`);
   return await response.text();
 }
@@ -123,8 +131,27 @@ export function orderVariantsBreadthFirst(variants, sources, defaultQualityOrder
   return ordered.map(({ _variantRank, ...variant }, order) => ({ ...variant, order }));
 }
 
-async function fetchDlhdProtected(endpoint) {
-  const url = new URL(`${config.dlhd.baseUrl}/daddyapi.php`);
+// Try each configured DLHD mirror (last known working one first). The first
+// mirror that yields a result wins; if all fail, the errors are combined.
+let dlhdPreferredBase = "";
+export async function withDlhdMirror(fn) {
+  const bases = config.dlhd.baseUrls?.length ? config.dlhd.baseUrls : [config.dlhd.baseUrl];
+  const ordered = [...bases].sort((a, b) => (b === dlhdPreferredBase) - (a === dlhdPreferredBase));
+  const errors = [];
+  for (const base of ordered) {
+    try {
+      const result = await fn(base);
+      dlhdPreferredBase = base;
+      return result;
+    } catch (error) {
+      errors.push(ordered.length > 1 ? `${new URL(base).host}: ${error.message}` : error.message);
+    }
+  }
+  throw new Error(errors.join("; "));
+}
+
+async function fetchDlhdProtected(endpoint, base = config.dlhd.baseUrl) {
+  const url = new URL(`${base}/daddyapi.php`);
   url.searchParams.set("key", config.dlhd.apiKey);
   url.searchParams.set("endpoint", endpoint);
   const payload = JSON.parse(await fetchText(url.toString()));
@@ -133,29 +160,37 @@ async function fetchDlhdProtected(endpoint) {
 }
 
 async function freshDlhdChannels() {
+  return withDlhdMirror(freshDlhdChannelsFrom);
+}
+
+async function freshDlhdChannelsFrom(base) {
   if (config.dlhd.apiKey) {
     try {
-      const rows = parseProtectedChannels(await fetchDlhdProtected("channels"), config.dlhd.baseUrl);
+      const rows = parseProtectedChannels(await fetchDlhdProtected("channels", base), base);
       if (rows.length) return { rows, mode: "api" };
     } catch (error) {
       console.warn("DLHD protected channels failed; falling back to public page:", error.message);
     }
   }
-  const rows = parse247Html(await fetchText(`${config.dlhd.baseUrl}/24-7-channels.php`), config.dlhd.baseUrl);
+  const rows = parse247Html(await fetchText(`${base}/24-7-channels.php`), base);
   if (!rows.length) throw new Error("DLHD 24/7 catalogue returned no channels");
   return { rows, mode: "html" };
 }
 
 async function freshDlhdSchedule() {
+  return withDlhdMirror(freshDlhdScheduleFrom);
+}
+
+async function freshDlhdScheduleFrom(base) {
   if (config.dlhd.apiKey) {
     try {
-      const parsed = parseProtectedSchedule(await fetchDlhdProtected("schedule"), config.dlhd.baseUrl);
+      const parsed = parseProtectedSchedule(await fetchDlhdProtected("schedule", base), base);
       if (parsed.events.length) return { parsed, mode: "api" };
     } catch (error) {
       console.warn("DLHD protected schedule failed; falling back to public page:", error.message);
     }
   }
-  const parsed = parseScheduleHtml(await fetchText(`${config.dlhd.baseUrl}/`), config.dlhd.baseUrl);
+  const parsed = parseScheduleHtml(await fetchText(`${base}/`), base);
   if (!parsed.events.length) throw new Error("DLHD public schedule returned no events");
   return { parsed, mode: "html" };
 }

@@ -65,7 +65,9 @@ export const config = {
   },
   dlhd: {
     enabled: boolEnv("DLHD_FILTER_ENABLED", true),
-    baseUrl: cleanUrl(process.env.DLHD_BASE_URL, "https://dlive.sx"),
+    // DLHD_BASE_URL may list several mirrors, comma-separated; they are tried in order.
+    baseUrls: String(process.env.DLHD_BASE_URL || "https://dlive.sx").split(",").map((x) => cleanUrl(x.trim())).filter(Boolean),
+    baseUrl: cleanUrl(String(process.env.DLHD_BASE_URL || "https://dlive.sx").split(",")[0].trim()),
     apiKey: String(process.env.DLHD_API_KEY || ""),
     include247: boolEnv("DLHD_INCLUDE_247", true),
     includeSchedule: boolEnv("DLHD_INCLUDE_SCHEDULE", true),
