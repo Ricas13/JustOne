@@ -31,7 +31,9 @@ const DECORATION_BRACKET_RE = /^(?:event\s*only|ppv|live|bk|backup|alt|hd|fhd|uh
 // which makes aliases such as DAZN 1 <-> Eleven Sports 1 safe across GB/PT.
 const STATIC_ALIAS_GROUPS = [
   ["bbc four", "bbc 4"],
-  ["benfica tv", "btv", "benfica tv 1", "btv 1"],
+  // Bare "BTV" is also a Bulgarian, Lithuanian, Indian and Bangladeshi channel,
+  // so it is only treated as Benfica TV for Portuguese rows (see BENFICA_BTV below).
+  ["benfica tv", "benfica tv 1"],
   ["tnt sports 1", "tnt sport 1", "tnt sports 01", "tnt sport 01", "bt sport 1", "bt sports 1"],
   ["tnt sports 2", "tnt sport 2", "tnt sports 02", "tnt sport 02", "bt sport 2", "bt sports 2"],
   ["tnt sports 3", "tnt sport 3", "tnt sports 03", "tnt sport 03", "bt sport 3", "bt sports 3"],
@@ -211,6 +213,13 @@ function addIndex(map, values, row) {
   }
 }
 
+// "PT| BTV 1 HD" is Benfica TV; "LT| BTV HD" / "BG| BTV" / "IN| BTV" are not.
+const BARE_BTV_KEYS = new Set(["btv", "btv 1"]);
+function benficaAliasKeys(row, value) {
+  if (!BARE_BTV_KEYS.has(normalizedBase(value))) return [];
+  return countryOf(row) === "PT" ? ["benfica tv"] : [];
+}
+
 function staticCountryCompatible(row, ref) {
   const rowCountry = countryOf(row);
   const refCountry = countryOf({ name: ref?.name || "", group: ref?.group || "" });
@@ -275,7 +284,7 @@ export function createDlhdMatcher(reference, aliases = {}) {
     // TVG IDs are used only for exact static identity lookup. They never feed
     // the event fuzzy matcher, so opaque IDs cannot accidentally create events.
     for (const value of staticNames) {
-      for (const key of keyVariants(value)) {
+      for (const key of [...keyVariants(value), ...benficaAliasKeys(row, value).flatMap(keyVariants)]) {
         for (const ref of staticIndex.get(key) || []) {
           if (staticCountryCompatible(row, ref)) matches.set(ref.id, ref);
         }

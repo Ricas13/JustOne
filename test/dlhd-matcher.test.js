@@ -168,3 +168,15 @@ test("country policy keeps all DLHD events but only GB PT US static channels", (
   const eventRef = matcher.match(eventRow).find((x)=>x.id === "evt1");
   assert.equal(mappingAllowedForCountries(eventRow, eventRef, allowed), true);
 });
+
+test("bare BTV rows only match Benfica TV when they are Portuguese", () => {
+  const matcher = createDlhdMatcher(reference);
+  const ids = (row) => matcher.match(row).map((ref) => ref.id);
+  assert.ok(ids({ name:"PT| BTV 1 HD", group:"Portugal" }).includes("benfica"));
+  assert.ok(ids({ name:"PT| BTV 1 FHD", group:"Portugal", tvgId:"" }).includes("benfica"));
+  for (const name of ["LT| BTV HD", "BG| BTV FHD", "BG| BTV SD", "IN| BTV HD", "BD| BTV HD"]) {
+    assert.ok(!ids({ name, group:"International" }).includes("benfica"), name);
+  }
+  assert.ok(!ids({ name:"LT| BTV HD", tvgId:"btv.lt" }).includes("benfica"));
+  assert.ok(ids({ name:"Benfica TV HD", group:"Portugal" }).includes("benfica"));
+});
