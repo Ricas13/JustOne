@@ -163,3 +163,21 @@ test("a page with no load-more block is returned as is", async () => {
   const rows = await fetchChannelCatalogue('<a href="/watch.php?id=35"><div class="card__title">BBC One UK</div></a>', "https://dlive.sx", async () => { throw new Error("must not fetch"); });
   assert.equal(rows[0].name, "BBC One UK");
 });
+
+test("fetchChannelCatalogue copes with a server that caps each reply below the requested limit", async () => {
+  const { fetchChannelCatalogue } = await import("../src/dlhd.js");
+  const all = Array.from({ length: 11 }, (_, i) => [100 + i, `Chan ${i}`]);
+  const first = dlcPage(all.slice(0, 3), 11).replace('data-step="2"', 'data-step="5"');
+  const requests = [];
+  // Mirrors daddylivetv.top: `limit` is ignored above 4 rows, replies are JSON with hasMore.
+  const fetchText = async (url) => {
+    const offset = Number(new URL(url).searchParams.get("offset"));
+    requests.push(offset);
+    const slice = all.slice(offset, offset + 4);
+    return JSON.stringify({ html: slice.map(([id, name]) => dlcLink(id, name)).join(""), total: 11, loaded: Math.min(11, offset + slice.length), hasMore: offset + slice.length < 11 });
+  };
+  const rows = await fetchChannelCatalogue(first, "https://daddylivetv.top", fetchText);
+  assert.equal(rows.length, 11);
+  assert.deepEqual(rows.map((r) => r.id), all.map(([id]) => String(id)));
+  assert.deepEqual(requests, [3, 7]);
+});
