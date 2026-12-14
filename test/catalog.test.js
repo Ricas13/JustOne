@@ -34,3 +34,26 @@ test("last-known-good retention accepts any explicitly configured country", () =
   assert.equal(existingChannelAllowedForCountries(event, new Set(["FR"])), true);
   assert.equal(existingChannelAllowedForCountries(germany, new Set()), true);
 });
+
+test("DLHD mirror fallback tries the next base URL and remembers the working one", async () => {
+  const { config } = await import("../src/config.js");
+  const { withDlhdMirror } = await import("../src/catalog.js");
+  const saved = config.dlhd.baseUrls;
+  config.dlhd.baseUrls = ["https://dead.example", "https://live.example"];
+  try {
+    const calls = [];
+    const result = await withDlhdMirror(async (base) => {
+      calls.push(base);
+      if (base.includes("dead")) throw new Error("fetch failed (ENOTFOUND)");
+      return base;
+    });
+    assert.equal(result, "https://live.example");
+    assert.deepEqual(calls, ["https://dead.example", "https://live.example"]);
+    calls.length = 0;
+    await withDlhdMirror(async (base) => { calls.push(base); return base; });
+    assert.deepEqual(calls, ["https://live.example"]);
+    await assert.rejects(withDlhdMirror(async () => { throw new Error("boom"); }), /live\.example: boom; dead\.example: boom/);
+  } finally {
+    config.dlhd.baseUrls = saved;
+  }
+});
