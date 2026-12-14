@@ -213,10 +213,24 @@ test("relaxed EPG names fail closed when the stripped name is ambiguous", () => 
 });
 
 test("Benfica TV matches provider guides that label it BTV or SL Benfica TV", () => {
-  for (const guideName of ["BTV", "SL Benfica TV", "Benfica TV HD", "PT| BTV 1 HD"]) {
+  for (const guideName of ["SL Benfica TV", "Benfica TV HD", "PT| BTV 1 HD"]) {
     const parsed = parseXmlTv(`<?xml version="1.0"?><tv><channel id="g1"><display-name>${guideName}</display-name></channel><programme start="20990101000000 +0000" stop="20990101010000 +0000" channel="g1"><title>Jogo</title></programme></tv>`);
     const channels = [{ id: "btv", key: "benfica tv", tvgId: "justone.btv", name: "Benfica TV", logo: "", aliasNames: ["PT| BTV 1 HD"], variants: [{ originalTvgId: "nomatch" }] }];
     const xml = enrichAndBuildGuide(channels, [{ id: "guide", name: "Guide", parsed }], {});
     assert.match(xml, /channel="justone\.btv"[\s\S]*<title>Jogo<\/title>|<title>Jogo<\/title>/, guideName);
   }
+});
+
+test("Benfica TV is not matched to unrelated BTV channels from other countries", () => {
+  const parsed = parseXmlTv(`<?xml version="1.0"?><tv><channel id="btv.lt"><display-name>BTV 1</display-name></channel><programme start="20990101000000 +0000" stop="20990101010000 +0000" channel="btv.lt"><title>Kobra 11</title></programme></tv>`);
+  const channels = [{ id: "btv", key: "benfica tv", tvgId: "justone.btv", name: "Benfica TV", logo: "", aliasNames: [], variants: [{ originalTvgId: "nomatch" }] }];
+  const xml = enrichAndBuildGuide(channels, [{ id: "guide", name: "Guide", parsed }], {});
+  assert.doesNotMatch(xml, /Kobra 11/);
+});
+
+test("a bare BTV guide channel with a Portuguese id still matches Benfica TV", () => {
+  const parsed = parseXmlTv(`<?xml version="1.0"?><tv><channel id="BTV.pt"><display-name>BTV</display-name></channel><programme start="20990101000000 +0000" stop="20990101010000 +0000" channel="BTV.pt"><title>Jogo</title></programme></tv>`);
+  const channels = [{ id: "btv", key: "benfica tv", tvgId: "justone.btv", name: "Benfica TV", logo: "", aliasNames: [], variants: [{ originalTvgId: "nomatch" }] }];
+  const xml = enrichAndBuildGuide(channels, [{ id: "guide", name: "Guide", parsed }], {});
+  assert.match(xml, /<title>Jogo<\/title>/);
 });
