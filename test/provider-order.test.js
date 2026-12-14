@@ -94,3 +94,16 @@ test("finalizer keeps UK PT USA blocks but orders each by its TV provider", () =
   assert.deepEqual(result.lineupOrdering.PT, { provider:"MEO", source:"test", matched:3, unmatched:0, total:3 });
   assert.deepEqual(result.lineupOrdering.USA, { provider:"DIRECTV Premier + NYC locals", source:"test", matched:3, unmatched:1, total:4 });
 });
+
+test("built-in lineup fallback yields one channel per number with a country suffix", async () => {
+  const { builtInLineupChannels } = await import("../src/provider-order.js");
+  const { buildDlhdReference } = await import("../src/dlhd.js");
+  const channels = builtInLineupChannels();
+  assert.ok(channels.length > 100);
+  assert.equal(new Set(channels.map((c) => c.id)).size, channels.length);
+  const reference = buildDlhdReference({ channels, schedule: { events: [] }, mode: "lineup-fallback" });
+  const groupOf = (name) => reference.channels.find((c) => c.name === name)?.group;
+  assert.equal(groupOf("BBC One UK"), "TV | UK");
+  assert.equal(groupOf("RTP 1 PT"), "TV | PT");
+  assert.equal(groupOf("CBSNY USA"), "TV | USA");
+});

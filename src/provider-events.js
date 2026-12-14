@@ -414,6 +414,29 @@ function deserializeSignature(stored) {
 
 const MAX_START_GAP_MS = 8 * HOUR;
 
+// Calendar entries are matched on the same title signature as DLHD events, so
+// "Canelo v Mbilli" and "Canelo Alvarez vs. Christian Mbilli" are the same event.
+// A slot with no time of its own may only match an event that is imminent or just
+// started, so a stale slot title left from last week cannot pick up a future date.
+const CALENDAR_UNTIMED_PAST_MS = 12 * HOUR;
+const CALENDAR_UNTIMED_AHEAD_MS = 48 * HOUR;
+
+export function matchCalendarEvent(cluster, calendarSignatures, now) {
+  let best = null;
+  for (const candidate of calendarSignatures) {
+    if (!signaturesMatch(candidate.signature, cluster.signature)) continue;
+    const start = candidate.event.start;
+    if (cluster.start != null) {
+      if (!startsCompatible(start, cluster.start)) continue;
+    } else if (start < now - CALENDAR_UNTIMED_PAST_MS || start > now + CALENDAR_UNTIMED_AHEAD_MS) {
+      continue;
+    }
+    const distance = Math.abs(start - (cluster.start ?? now));
+    if (!best || distance < best.distance) best = { event: candidate.event, distance };
+  }
+  return best?.event || null;
+}
+
 export function startsCompatible(a, b) {
   return a == null || b == null || Math.abs(a - b) <= MAX_START_GAP_MS;
 }
@@ -717,6 +740,7 @@ const unionSources = (a, b) => (Array.isArray(a) && Array.isArray(b) ? [...new S
 export function resolveProviderEvents({
   items = [],
   dlhdEvents = [],
+  calendarEvents = [],
   previousRegistry = {},
   now = Date.now(),
   leadMinutes = 240,
@@ -731,6 +755,7 @@ export function resolveProviderEvents({
     candidateRows: items.length,
     clusters: 0,
     attachedToDlhd: 0,
+    calendarMatched: 0,
     created: 0,
     expired: 0,
     suppressed: 0,
@@ -747,6 +772,11 @@ export function resolveProviderEvents({
     signature: eventSignature(ref.name, qualifierOf(ref.name)),
   }));
 
+  const calendarSignatures = calendarEvents.map((event) => ({
+    event,
+    signature: eventSignature(event.title, qualifierOf(event.title)),
+  }));
+
   // 1. Cluster, then attach clusters that DLHD already lists.
   const fresh = [];
   for (const cluster of clusterProviderEvents(items)) {
@@ -758,7 +788,18 @@ export function resolveProviderEvents({
       for (const item of cluster.items) rows.push({ source: item.source, row: item.row, reference: attached.ref, matchReason: "provider-event-dlhd" });
       continue;
     }
-    const dated = cluster.items.some((x) => x.parsed.timeSource === "title-timestamp" || x.parsed.timeSource === "title-date");
+    let dated = cluster.items.some((x) => x.parsed.timeSource === "title-timestamp" || x.parsed.timeSource === "title-date");
+    // A slot whose own title carries a full date keeps it. Otherwise (no time, or only a
+    // clock time) a matching calendar entry supplies the real start time and title.
+    if (!dated && calendarSignatures.length) {
+      const calendar = matchCalendarEvent(cluster, calendarSignatures, now);
+      if (calendar) {
+        cluster.calendar = calendar;
+        cluster.start = calendar.start;
+        dated = true;
+        status.calendarMatched += 1;
+      }
+    }
     cluster.dated = dated;
     cluster.clockOnly = !dated && cluster.start != null;
     const sourceIds = [...new Set(cluster.items.map((item) => item.source?.id).filter(Boolean))];
@@ -797,13 +838,15 @@ export function resolveProviderEvents({
   const touchedTombs = new Set();
   const planned = [];
   fresh.forEach((cluster, clusterIndex) => {
-    const lead = displayTitle(cluster);
-    const category = categoryFor(lead.group);
+    const slotLead = displayTitle(cluster);
+    const lead = cluster.calendar ? { ...slotLead, title: cluster.calendar.title, competition: "" } : slotLead;
+    const category = cluster.calendar?.category || categoryFor(lead.group);
     const previous = assigned.get(clusterIndex) || null;
     const continuing = Boolean(previous) && !confirmedGone(previous.entry.goneAt, previous.entry.lastSeen);
 
     let start = cluster.start;
-    let timeSource = start == null ? null : (cluster.items.find((x) => x.parsed.start != null)?.parsed.timeSource || "title-timestamp");
+    let timeSource = cluster.calendar ? "calendar"
+      : start == null ? null : (cluster.items.find((x) => x.parsed.start != null)?.parsed.timeSource || "title-timestamp");
     let firstSeen = continuing ? Number(previous.entry.firstSeen) || now : now;
     let previousStart = continuing && Number.isFinite(Number(previous.entry.start)) ? Number(previous.entry.start) : null;
     if (cluster.clockOnly && previousStart != null) {
@@ -840,7 +883,7 @@ export function resolveProviderEvents({
       timeSource = "first-seen";
       if (!suppressed && !overflowSuppressed) status.estimatedTimes += 1;
     }
-    const end = start + eventDurationMinutes(category, lead.title) * MINUTE;
+    const end = cluster.calendar?.end ?? start + eventDurationMinutes(category, lead.title) * MINUTE;
     const expired = suppressed || overflowSuppressed || now > end + tailMinutes * MINUTE;
     const notYet = !expired && now < start - leadMinutes * MINUTE;
 
@@ -923,6 +966,7 @@ export function resolveProviderEvents({
     const { cluster, lead, category, id } = plan;
     const name = lead.competition ? `${lead.competition}: ${lead.title}` : lead.title;
     const aliases = [...new Set([lead.title, ...cluster.items.map((x) => x.parsed.title)])];
+    const platform = cluster.calendar?.platform || "";
     const ref = {
       kind: "event",
       source: "provider",
@@ -943,6 +987,7 @@ export function resolveProviderEvents({
       upcoming: plan.start > now,
       timeSource: plan.timeSource,
       timeEstimated: plan.estimated,
+      ...(platform ? { platform } : {}),
     };
     built.push({
       ref,

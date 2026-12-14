@@ -73,6 +73,9 @@ export const config = {
     includeSchedule: boolEnv("DLHD_INCLUDE_SCHEDULE", true),
     includeUpcoming: boolEnv("DLHD_INCLUDE_UPCOMING", true),
     failClosed: boolEnv("DLHD_FAIL_CLOSED", true),
+    // When DLHD is unreachable AND no earlier list was saved, fall back to the built-in
+    // UK/PT/US lineups instead of refusing to publish anything.
+    lineupFallback: boolEnv("DLHD_LINEUP_FALLBACK", true),
     staticCountries: csvEnv("DLHD_STATIC_COUNTRIES", "ALL"),
   },
   // Events listed by the IPTV providers themselves (numbered "LIVE EVENT 03 [Title]"
@@ -82,10 +85,23 @@ export const config = {
     enabled: boolEnv("PROVIDER_EVENTS_ENABLED", true),
     groups: String(process.env.PROVIDER_EVENT_GROUPS || "\\bppv\\b|live\\s*events?|\\bevents?\\b|\\bevento\\b|\\bdazn\\b"),
     timezone: String(process.env.PROVIDER_EVENT_TIMEZONE || "UTC"),
-    leadMinutes: intEnv("PROVIDER_EVENT_LEAD_MINUTES", 240),
-    tailMinutes: intEnv("PROVIDER_EVENT_TAIL_MINUTES", 60),
+    // Short window: an event channel with nothing airing should not sit on the Jellyfin home screen.
+    leadMinutes: intEnv("PROVIDER_EVENT_LEAD_MINUTES", 60),
+    tailMinutes: intEnv("PROVIDER_EVENT_TAIL_MINUTES", 15),
     maxRowsPerSource: intEnv("PROVIDER_EVENT_MAX_ROWS_PER_SOURCE", 5000),
     maxEvents: intEnv("PROVIDER_EVENT_MAX_EVENTS", 150),
+  },
+  // Forward-looking event calendar (next N days) that supplies real start times and
+  // clean titles for provider event slots. Every source is optional and non-fatal.
+  eventCalendar: {
+    enabled: boolEnv("EVENT_CALENDAR_ENABLED", true),
+    sources: String(process.env.EVENT_CALENDAR_SOURCES || "manual,thesportsdb").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean),
+    manualFile: path.resolve(process.env.EVENT_CALENDAR_MANUAL_FILE || path.join(process.env.DATA_DIR || "./data", "manual-events.json")),
+    theSportsDbKey: String(process.env.EVENT_CALENDAR_THESPORTSDB_KEY || "123"),
+    sports: String(process.env.EVENT_CALENDAR_SPORTS || "Fighting,Motorsport").split(",").map((x) => x.trim()).filter(Boolean),
+    days: Math.max(1, intEnv("EVENT_CALENDAR_DAYS", 7)),
+    cacheMinutes: intEnv("EVENT_CALENDAR_CACHE_MINUTES", 12 * 60),
+    timeoutMs: intEnv("EVENT_CALENDAR_TIMEOUT_MS", 15000),
   },
   // Generic XMLTV categories (Movie / Sports / Kids / News) so Jellyfin's Live TV
   // "Upcoming ..." rows have something to sort programmes by.

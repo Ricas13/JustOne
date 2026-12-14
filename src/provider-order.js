@@ -128,6 +128,23 @@ const US_NYC_LOCALS = [
   ["CW PIX 11",11],["WPIX",11],["PIX11",11],
 ].map(([name, number]) => ({ name, number }));
 
+// Built-in UK / PT / US channel names, used as a last-resort reference when DLHD
+// is unreachable and no earlier DLHD list has been saved. One entry per
+// provider channel number; the country is appended so identity.countryOf can
+// place each channel in the right group.
+export function builtInLineupChannels() {
+  const out = [];
+  for (const [rows, suffix, prefix] of [[SKY_CURRENT, "UK", "uk"], [MEO_PT, "PT", "pt"], [US_NYC_LOCALS, "USA", "us"]]) {
+    const seen = new Set();
+    for (const row of rows) {
+      if (seen.has(row.number)) continue;
+      seen.add(row.number);
+      out.push({ id: `lineup-${prefix}-${row.number}`, name: `${row.name} ${suffix}`, logo: "" });
+    }
+  }
+  return out;
+}
+
 async function readCache() {
   try {
     const parsed = JSON.parse(await fsp.readFile(CACHE_FILE, "utf8"));
