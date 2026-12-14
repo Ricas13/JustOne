@@ -18,7 +18,7 @@ import { builtInLineupChannels } from "./provider-order.js";
 import { loadEventCalendar } from "./event-calendar.js";
 import { canonicalGroup, canonicalIdentity, countryOf, isBackup, qualityOf, variantRank } from "./identity.js";
 import { enrichAndBuildGuide, epgHintsForChannelId, guideSummary, parseXmlTv } from "./epg.js";
-import { buildDlhdReference, parse247Html, parseProtectedChannels, parseProtectedSchedule, parseScheduleHtml } from "./dlhd.js";
+import { buildDlhdReference, fetchChannelCatalogue, parse247Html, parseProtectedChannels, parseProtectedSchedule, parseScheduleHtml } from "./dlhd.js";
 import { createDlhdMatcher, isEventLikeRow } from "./dlhd-matcher.js";
 import { excludeClaimedRows, parseProviderEventRow, providerEventRetainable, resolveProviderEvents, sameProviderOccurrence } from "./provider-events.js";
 import { loadCachedXmltv, saveCachedXmltv } from "./upstream-xmltv-cache.js";
@@ -185,7 +185,7 @@ async function freshDlhdChannelsFrom(base) {
     }
   }
   const html = await fetchText(`${base}/24-7-channels.php`);
-  const rows = parse247Html(html, base);
+  const rows = await fetchChannelCatalogue(html, base, fetchText);
   if (!rows.length) throw new Error(`DLHD 24/7 catalogue returned no channels (${describeEmptyDlhdPage(html)})`);
   return { rows, mode: "html" };
 }

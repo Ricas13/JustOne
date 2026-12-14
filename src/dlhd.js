@@ -25,7 +25,12 @@ function logoUrl(baseUrl, value) {
   try { return new URL(raw, `${String(baseUrl).replace(/\/+$/, "")}/`).toString(); } catch { return raw; }
 }
 function channelIdFromHref(href) {
-  return /(?:watch\.php\?(?:[^"']*&)?id=|stream-)(\d+)/i.exec(String(href || ""))?.[1] || "";
+  return /(?:watch\.php\?(?:[^"']*&)?(?:id|dlc)=|stream-)(\d+)/i.exec(String(href || ""))?.[1] || "";
+}
+// "Benfica TV live stream" -> "Benfica TV"; also decodes &#039; and &amp;.
+function htmlTitle(value) {
+  const decoded = decodeTitleEntities(text(String(value || "").replace(/&#0*39;/g, "'")));
+  return text(decoded.replace(/\s+live stream$/i, ""));
 }
 function cardTitle(value) {
   return htmlText(/card__title[^>]*>([\s\S]*?)<\//i.exec(String(value || ""))?.[1] || "");
@@ -66,7 +71,11 @@ export function parse247Html(html, baseUrl = "https://dlive.sx") {
   while ((match = anchorRe.exec(source))) {
     const id = channelIdFromHref(match[1]);
     if (!id) continue;
-    anchors.push({ id, href: match[1], body: match[2], index: match.index, end: anchorRe.lastIndex });
+    // Newer pages put the channel name in the link's own title attribute
+    // ("Benfica TV live stream"); a title inside the body is a badge, not the name.
+    const openTag = /^<a\b[^>]*>/i.exec(match[0])?.[0] || "";
+    const titleAttr = /\btitle=["']([^"']*)["']/i.exec(openTag)?.[1] || "";
+    anchors.push({ id, href: match[1], body: match[2], title: titleAttr, index: match.index, end: anchorRe.lastIndex });
   }
 
   for (let i = 0; i < anchors.length; i++) {
@@ -87,7 +96,8 @@ export function parse247Html(html, baseUrl = "https://dlive.sx") {
       : Math.min(source.length, anchor.end + 1200);
     const center = Math.floor((anchor.index + anchor.end) / 2);
 
-    let name = cardTitle(anchor.body) || nearestCardTitle(source, start, end, center);
+    const attrName = /[?&]dlc=/.test(anchor.href) ? htmlTitle(anchor.title) : "";
+    let name = attrName || cardTitle(anchor.body) || nearestCardTitle(source, start, end, center);
     const linkText = htmlText(anchor.body);
     if (!name && linkText && !GENERIC_CHANNEL_LINK_RE.test(linkText)) name = linkText;
     if (!name) continue;
@@ -150,6 +160,63 @@ function lastMatch(re, value) {
   while ((m = copy.exec(value))) last = m;
   return last;
 }
+/**
+ * Newer DLHD pages list the first N channels and expose the rest through a
+ * "Load More" endpoint: <div id="loadMoreWrap" data-offset="500" data-step="500"
+ * data-endpoint="...channels-more.php?list=list19"> ... Showing <b>500</b> of 2647 channels.
+ */
+export function parseLoadMoreInfo(html) {
+  const source = String(html || "");
+  const wrap = /<[^>]*\bid=["']loadMoreWrap["'][^>]*>/i.exec(source)?.[0] || "";
+  const attr = (name) => new RegExp(`\\bdata-${name}=["']([^"']*)["']`, "i").exec(wrap)?.[1] || "";
+  const total = Number(/Showing\s*(?:<[^>]*>\s*)?\d+\s*(?:<\/[^>]*>\s*)?of\s*(\d+)/i.exec(source)?.[1]);
+  const endpoint = xmlDecode(attr("endpoint"));
+  return {
+    endpoint,
+    offset: Number(attr("offset")) || 0,
+    step: Number(attr("step")) || 0,
+    total: Number.isFinite(total) ? total : 0,
+  };
+}
+
+/**
+ * Parses the first page and follows "Load More" until the advertised total is reached.
+ * A partial list is rejected: publishing 500 of 2647 channels would silently drop the rest
+ * of the catalogue, so the caller falls back to the last-known-good list instead.
+ * `fetchText(url)` is injected so this stays testable.
+ */
+export async function fetchChannelCatalogue(firstPageHtml, baseUrl, fetchText) {
+  const rows = parse247Html(firstPageHtml, baseUrl);
+  const info = parseLoadMoreInfo(firstPageHtml);
+  if (!info.total || rows.length >= info.total) return rows;
+  if (!info.endpoint || !info.step) {
+    throw new Error(`DLHD page shows ${rows.length} of ${info.total} channels but has no load-more endpoint`);
+  }
+  const seen = new Set(rows.map((row) => row.id));
+  let offset = info.offset || rows.length;
+  let lastSample = "";
+  for (let page = 0; page < Math.ceil(info.total / info.step) + 2 && seen.size < info.total; page++) {
+    const url = new URL(info.endpoint, `${String(baseUrl).replace(/\/+$/, "")}/`);
+    url.searchParams.set("offset", String(offset));
+    url.searchParams.set("limit", String(info.step));
+    const body = await fetchText(url.toString());
+    lastSample = String(body).replace(/\s+/g, " ").slice(0, 120);
+    let html = String(body);
+    try {
+      const parsed = JSON.parse(body);
+      html = typeof parsed === "string" ? parsed : String(parsed?.html ?? parsed?.data ?? parsed?.content ?? "");
+    } catch { /* plain HTML */ }
+    const added = parse247Html(html, baseUrl).filter((row) => !seen.has(row.id));
+    if (!added.length) break;
+    for (const row of added) { seen.add(row.id); rows.push(row); }
+    offset += info.step;
+  }
+  if (rows.length < info.total * 0.97) {
+    throw new Error(`DLHD channel list incomplete: ${rows.length} of ${info.total} channels (last load-more reply: "${lastSample}")`);
+  }
+  return rows;
+}
+
 export function parseScheduleHtml(html, baseUrl = "https://dlive.sx") {
   const source = String(html || "");
   const date = scheduleDate(source);

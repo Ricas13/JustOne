@@ -112,3 +112,54 @@ test("filters IPTV rows to DLHD channel and event catalogue", () => {
   assert.equal(filtered.rows.filter((x) => x.reference.kind === "event").length, 1);
   assert.equal(filtered.unmatchedReferences.length, 0);
 });
+
+// Markup copied from the live daddylivetv.top 24/7 page (names in the link's title attribute).
+const dlcLink = (id, name) => `<a href="https://daddylivetv.top/watch.php?dlc=${id}" title="${name} live stream" target="_blank" rel="noopener"><span>${name} <span class="liveBadge" title="Channel - Matchora" style="background:#0f3460">▶</span></span></a>`;
+const dlcPage = (items, total, extra = "") => `<div class="channelsGrid" id="channelsGrid">${items.map(([id, name]) => dlcLink(id, name)).join("")}</div>
+  <div class="loadMoreWrap" id="loadMoreWrap" data-offset="${items.length}" data-step="2" data-endpoint="https://daddylivetv.top/channels-more.php?list=list19">
+    <span class="loadMoreInfo" id="loadMoreInfo">Showing <b>${items.length}</b> of ${total} channels</span></div>${extra}`;
+
+test("parse247Html reads dlc links and takes the name from the title attribute", async () => {
+  const { parse247Html } = await import("../src/dlhd.js");
+  const rows = parse247Html(dlcPage([[14947, "Benfica TV"], [14978, "BTV 1"], [14717, "ALL Women&#039;S Sports"], [14784, "At&amp;T Sportsnet Southwest"]], 4), "https://daddylivetv.top");
+  assert.deepEqual(rows.map((r) => [r.id, r.name]), [
+    ["14947", "Benfica TV"], ["14978", "BTV 1"], ["14717", "ALL Women'S Sports"], ["14784", "At&T Sportsnet Southwest"],
+  ]);
+});
+
+test("parseLoadMoreInfo reads the endpoint, step and advertised total", async () => {
+  const { parseLoadMoreInfo } = await import("../src/dlhd.js");
+  const info = parseLoadMoreInfo(dlcPage([[1, "A"], [2, "B"]], 2647));
+  assert.equal(info.total, 2647);
+  assert.equal(info.step, 2);
+  assert.equal(info.endpoint, "https://daddylivetv.top/channels-more.php?list=list19");
+});
+
+test("fetchChannelCatalogue follows load-more (HTML and JSON replies) until the total is reached", async () => {
+  const { fetchChannelCatalogue } = await import("../src/dlhd.js");
+  const first = dlcPage([[1, "Alpha"], [2, "Beta"]], 6);
+  const calls = [];
+  const fetchText = async (url) => {
+    calls.push(new URL(url).searchParams.get("offset"));
+    return calls.length === 1
+      ? [3, 4].map((id) => dlcLink(id, `Chan ${id}`)).join("")
+      : JSON.stringify({ html: [5, 6].map((id) => dlcLink(id, `Chan ${id}`)).join("") });
+  };
+  const rows = await fetchChannelCatalogue(first, "https://daddylivetv.top", fetchText);
+  assert.deepEqual(rows.map((r) => r.id), ["1", "2", "3", "4", "5", "6"]);
+  assert.deepEqual(calls, ["2", "4"]);
+});
+
+test("a partial channel list is rejected instead of replacing the full one", async () => {
+  const { fetchChannelCatalogue } = await import("../src/dlhd.js");
+  const first = dlcPage([[1, "Alpha"], [2, "Beta"]], 2647);
+  await assert.rejects(fetchChannelCatalogue(first, "https://daddylivetv.top", async () => "<html>nothing</html>"), /incomplete: 2 of 2647 channels.*nothing/);
+  const noEndpoint = first.replace(/data-endpoint="[^"]*"/, "");
+  await assert.rejects(fetchChannelCatalogue(noEndpoint, "https://daddylivetv.top", async () => ""), /no load-more endpoint/);
+});
+
+test("a page with no load-more block is returned as is", async () => {
+  const { fetchChannelCatalogue } = await import("../src/dlhd.js");
+  const rows = await fetchChannelCatalogue('<a href="/watch.php?id=35"><div class="card__title">BBC One UK</div></a>', "https://dlive.sx", async () => { throw new Error("must not fetch"); });
+  assert.equal(rows[0].name, "BBC One UK");
+});
