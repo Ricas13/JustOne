@@ -14,6 +14,8 @@ import {
   saveSnapshot,
 } from "./store.js";
 import { parseM3uStream } from "./m3u.js";
+import { builtInLineupChannels } from "./provider-order.js";
+import { loadEventCalendar } from "./event-calendar.js";
 import { canonicalGroup, canonicalIdentity, countryOf, isBackup, qualityOf, variantRank } from "./identity.js";
 import { enrichAndBuildGuide, epgHintsForChannelId, guideSummary, parseXmlTv } from "./epg.js";
 import { buildDlhdReference, parse247Html, parseProtectedChannels, parseProtectedSchedule, parseScheduleHtml } from "./dlhd.js";
@@ -224,6 +226,14 @@ async function loadDlhdReference(previous) {
     }
   }
 
+  let lineupFallback = false;
+  if (config.dlhd.include247 && !channelsRaw && !(old.channels || []).length && config.dlhd.lineupFallback) {
+    channelsRaw = builtInLineupChannels();
+    channelsMode = "lineup-fallback";
+    lineupFallback = true;
+    console.warn("DLHD 24/7 list unavailable and none saved: using built-in UK/PT/US lineups");
+  }
+
   const mode = [channelsMode, scheduleMode].filter((x) => x !== "disabled").join("+") || "none";
   const freshStatic = buildDlhdReference({
     channels: channelsRaw || [],
@@ -291,6 +301,7 @@ async function loadDlhdReference(previous) {
       scheduleMode: scheduleRaw ? scheduleMode : "last-known-good",
       channelsError,
       scheduleError,
+      lineupFallback,
       retainedChannels: !channelsRaw && channels.length > 0,
       retainedSchedule: !scheduleRaw && scheduleReferenceCount > 0,
     },
@@ -914,7 +925,14 @@ export async function refreshCatalog({ onProgress, sourceMode = "auto" } = {}) {
 
   let providerEvents = { rows: [], refs: [], registry: previous.providerEvents || {}, status: null };
   if (providerEventOptions) {
+    // Non-fatal: a calendar failure just means slots keep their own times.
+    const calendar = await loadEventCalendar({ now: refreshNow }).catch((error) => ({
+      events: [], status: { enabled: true, events: 0, errors: [error.message], sources: {} },
+    }));
+    dlhdStatus.eventCalendar = calendar.status;
+    for (const message of calendar.status.errors || []) console.warn(`Event calendar: ${message}`);
     providerEvents = resolveProviderEvents({
+      calendarEvents: calendar.events,
       // DLHD stays authoritative: rows already mapped to an event, directly or
       // through EPG-assisted matching, never become provider-only events.
       items: excludeClaimedRows(providerEventItems, sourceRows),
@@ -937,7 +955,7 @@ export async function refreshCatalog({ onProgress, sourceMode = "auto" } = {}) {
     const st = providerEvents.status;
     console.log(
       `Provider events: ${st.candidateRows} candidate rows -> ${st.clusters} events; ${st.created} created, `
-      + `${st.attachedToDlhd} attached to DLHD events, ${st.expired} expired, ${st.notYetActive} not yet active, ${st.estimatedTimes} with estimated times, ${st.capped} over the cap`,
+      + `${st.attachedToDlhd} attached to DLHD events, ${st.calendarMatched} matched to the event calendar, ${st.expired} expired, ${st.notYetActive} not yet active, ${st.estimatedTimes} with estimated times, ${st.capped} over the cap`,
     );
   }
 
