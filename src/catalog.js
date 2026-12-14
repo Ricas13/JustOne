@@ -33,12 +33,20 @@ function report(onProgress, payload) {
   try { onProgress?.(payload); } catch (error) { console.warn("Refresh progress callback failed:", error.message); }
 }
 
+// Node's fetch rejects with a bare "fetch failed"; the real reason (DNS,
+// refused, TLS, timeout) is on error.cause. Surface it so diagnostics are useful.
+function describeFetchError(error) {
+  const cause = error?.cause;
+  const detail = cause?.code || cause?.message;
+  return detail && !String(error.message).includes(detail) ? `${error.message} (${detail})` : error.message;
+}
+
 async function fetchText(url, timeoutMs = config.fetchTimeoutMs) {
   const response = await fetch(url, {
     signal: timeoutSignal(timeoutMs),
     redirect: "follow",
     headers: { "user-agent": "Mozilla/5.0 JustOne Catalog", accept: "*/*" },
-  });
+  }).catch((error) => { throw new Error(describeFetchError(error)); });
   if (!response.ok) throw new Error(`HTTP ${response.status} ${response.statusText}`);
   return await response.text();
 }
