@@ -1,0 +1,18 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { auditGuide } from "../src/epg-audit.js";
+
+const prog = (ch, i, title) => `<programme start="2099010${i}0000 +0000" stop="2099010${i}0100 +0000" channel="${ch}"><title>${title}</title></programme>`;
+const run = (ids, titles) => ids.map((id) => titles.map((t, i) => prog(id, i + 1, t)).join("")).join("");
+const ch = (id, name) => `<channel id="${id}"><display-name>${name}</display-name></channel>`;
+
+test("audit flags missing, placeholder-only and shared-schedule channels", () => {
+  const same = ["A", "B", "C", "D"];
+  const xml = `<tv>${ch("a", "Benfica TV")}${ch("b", "BTV 1")}${ch("c", "Sport HD")}${ch("d", "Sport FHD")}${ch("e", "Empty")}${ch("f", "Tba")}${ch("g", "Own")}
+    ${run(["a", "b"], same)}${run(["c", "d"], ["W", "X", "Y", "Z"])}${run(["f"], ["TBA", "TBA"])}${run(["g"], ["P", "Q", "R", "S"])}</tv>`;
+  const r = auditGuide(xml, { now: Date.parse("2098-12-31T00:00:00Z") });
+  assert.deepEqual(r.missing, ["Empty"]);
+  assert.deepEqual(r.placeholderOnly, ["Tba"]);
+  assert.equal(r.sharedSchedules.length, 1);
+  assert.deepEqual(r.sharedSchedules[0].map((x) => x.name).sort(), ["BTV 1", "Benfica TV"]);
+});
