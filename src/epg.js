@@ -7,17 +7,24 @@ const EPG_QUALITY_SUFFIXES = new Set(["hd", "fhd", "uhd", "4k", "sd", "hevc", "h
 const EPG_COUNTRY_PREFIXES = new Set(["pt", "uk", "gb", "usa"]);
 
 // Deliberate brand equivalents for guides that label the same channel
-// differently ("Benfica TV", "BTV", "SL Benfica TV", "PT| BTV 1 HD").
+// differently ("Benfica TV", "SL Benfica TV", "PT| BTV 1 HD"). Bare "BTV" is
+// also the name of unrelated Bulgarian/Lithuanian channels, so it only counts
+// as Benfica TV when the name carries a Portuguese tag or the guide channel id
+// is Portuguese (see relaxedChannelName's `portuguese` flag).
 const EPG_BRAND_EQUIVALENTS = [
-  [/^(?:sl )?(?:benfica tv|btv)(?: 1)?$/, "benfica tv"],
+  [/^(?:sl )?benfica tv(?: 1)?$/, "benfica tv", false],
+  [/^btv(?: 1)?$/, "benfica tv", true],
 ];
 
-function relaxedChannelName(value) {
+function relaxedChannelName(value, { portuguese = false } = {}) {
   const parts = normalize(value).split(" ").filter(Boolean);
+  const hasPtTag = portuguese || parts[0] === "pt";
   while (parts.length > 1 && EPG_COUNTRY_PREFIXES.has(parts[0])) parts.shift();
   while (parts.length > 1 && EPG_QUALITY_SUFFIXES.has(parts.at(-1))) parts.pop();
   const joined = parts.join(" ");
-  for (const [re, canonical] of EPG_BRAND_EQUIVALENTS) if (re.test(joined)) return canonical;
+  for (const [re, canonical, needsPt] of EPG_BRAND_EQUIVALENTS) {
+    if (re.test(joined) && (!needsPt || hasPtTag)) return canonical;
+  }
   return joined;
 }
 
@@ -87,7 +94,7 @@ export function parseXmlTv(body) {
     for (const name of display) {
       const key = normalize(name);
       if (key) addUniqueName(names, key, id);
-      const relaxed = relaxedChannelName(name);
+      const relaxed = relaxedChannelName(name, { portuguese: /\.pt$/i.test(id) });
       if (relaxed) addUniqueName(relaxedNames, relaxed, id);
     }
   }
