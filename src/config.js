@@ -102,6 +102,8 @@ export const config = {
     days: Math.max(1, intEnv("EVENT_CALENDAR_DAYS", 7)),
     cacheMinutes: intEnv("EVENT_CALENDAR_CACHE_MINUTES", 12 * 60),
     timeoutMs: intEnv("EVENT_CALENDAR_TIMEOUT_MS", 15000),
+    // The free API rate-limits; pace requests (~27/min).
+    requestDelayMs: intEnv("EVENT_CALENDAR_REQUEST_DELAY_MS", 2200),
   },
   // Generic XMLTV categories (Movie / Sports / Kids / News) so Jellyfin's Live TV
   // "Upcoming ..." rows have something to sort programmes by.

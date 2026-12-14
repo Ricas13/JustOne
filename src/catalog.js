@@ -165,6 +165,16 @@ async function freshDlhdChannels() {
   return withDlhdMirror(freshDlhdChannelsFrom);
 }
 
+// When a DLHD page parses to nothing, say what it actually was: a Cloudflare/bot
+// check or a redesigned page looks very different from an empty catalogue.
+export function describeEmptyDlhdPage(html) {
+  const body = String(html || "");
+  const title = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(body)?.[1]?.replace(/\s+/g, " ").trim().slice(0, 80);
+  const blocked = /just a moment|attention required|cf-browser-verification|challenge-platform|captcha|access denied|enable javascript/i.test(body);
+  const anchors = (body.match(/<a\b[^>]*href=/gi) || []).length;
+  return `${body.length} bytes, ${anchors} links${title ? `, title "${title}"` : ""}${blocked ? ", looks like a bot/JS challenge page" : ""}`;
+}
+
 async function freshDlhdChannelsFrom(base) {
   if (config.dlhd.apiKey) {
     try {
@@ -174,8 +184,9 @@ async function freshDlhdChannelsFrom(base) {
       console.warn("DLHD protected channels failed; falling back to public page:", error.message);
     }
   }
-  const rows = parse247Html(await fetchText(`${base}/24-7-channels.php`), base);
-  if (!rows.length) throw new Error("DLHD 24/7 catalogue returned no channels");
+  const html = await fetchText(`${base}/24-7-channels.php`);
+  const rows = parse247Html(html, base);
+  if (!rows.length) throw new Error(`DLHD 24/7 catalogue returned no channels (${describeEmptyDlhdPage(html)})`);
   return { rows, mode: "html" };
 }
 
@@ -192,8 +203,9 @@ async function freshDlhdScheduleFrom(base) {
       console.warn("DLHD protected schedule failed; falling back to public page:", error.message);
     }
   }
-  const parsed = parseScheduleHtml(await fetchText(`${base}/`), base);
-  if (!parsed.events.length) throw new Error("DLHD public schedule returned no events");
+  const html = await fetchText(`${base}/`);
+  const parsed = parseScheduleHtml(html, base);
+  if (!parsed.events.length) throw new Error(`DLHD public schedule returned no events (${describeEmptyDlhdPage(html)})`);
   return { parsed, mode: "html" };
 }
 

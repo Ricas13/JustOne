@@ -80,22 +80,48 @@ test("a slot that already carries a full date keeps its own time", () => {
   assert.equal(result.refs[0].start, Date.UTC(2026, 11, 19, 21, 30, 0));
 });
 
-test("calendar loading never throws and falls back to the cached fetch on failure", async () => {
-  const settings = { ...config.eventCalendar, enabled: true, sources: ["thesportsdb"], manualFile: "/nonexistent/manual.json", days: 1, sports: ["Fighting"], cacheMinutes: 60, theSportsDbKey: "k", timeoutMs: 1000 };
-  const cachedEvent = { id: "cal-x", title: "Cached Fight A vs B", start: NOW + 3600_000, end: null, category: "", platform: "", source: "thesportsdb" };
-  const failingFetch = async () => { throw new Error("fetch failed"); };
-  const stale = { sources: { thesportsdb: { fetchedAt: new Date(NOW - 2 * 3600_000).toISOString(), events: [cachedEvent] } } };
-  const out = await loadEventCalendar({ now: NOW, settings, fetchImpl: failingFetch, readCacheImpl: async () => stale, writeCacheImpl: async () => {} });
+const baseSettings = () => ({ ...config.eventCalendar, enabled: true, sources: ["thesportsdb"], manualFile: "/nonexistent/manual.json", days: 2, sports: ["Fighting", "Motorsport"], cacheMinutes: 60, theSportsDbKey: "k", timeoutMs: 1000, requestDelayMs: 0 });
+const okBody = (title) => ({ ok: true, status: 200, json: async () => ({ events: [{ strEvent: title, strTimestamp: "2026-12-19T22:00:00", strSport: "Fighting" }] }) });
+
+test("a rate limit stops the run, keeps what succeeded, and the next refresh fills in only what is missing", async () => {
+  let cache = null;
+  const calls = [];
+  const flaky = async (url) => {
+    calls.push(url);
+    if (calls.length === 3) return { ok: false, status: 429, json: async () => ({}) };
+    return okBody(`Fight ${calls.length} A vs B`);
+  };
+  const io = { readCacheImpl: async () => cache, writeCacheImpl: async (c) => { cache = c; }, sleepImpl: async () => {} };
+
+  const first = await loadEventCalendar({ now: NOW, settings: baseSettings(), fetchImpl: flaky, ...io });
+  assert.equal(calls.length, 3, "stops after the 429 instead of hammering the API");
+  assert.equal(first.events.length, 2);
+  assert.match(first.status.errors[0], /429/);
+
+  const second = [];
+  const ok = async (url) => { second.push(url); return okBody(`Later ${second.length} C vs D`); };
+  const next = await loadEventCalendar({ now: NOW + 60_000, settings: baseSettings(), fetchImpl: ok, ...io });
+  assert.equal(second.length, 2, "only the two missing (day, sport) requests are repeated");
+  assert.equal(next.events.length, 4);
+  assert.deepEqual(next.status.errors, []);
+
+  const third = [];
+  await loadEventCalendar({ now: NOW + 120_000, settings: baseSettings(), fetchImpl: async (u) => { third.push(u); return okBody("x"); }, ...io });
+  assert.equal(third.length, 0, "everything fresh: no requests");
+});
+
+test("requests are paced and a total failure keeps serving cached events", async () => {
+  const sleeps = [];
+  const settings = { ...baseSettings(), requestDelayMs: 1500 };
+  await loadEventCalendar({ now: NOW, settings, fetchImpl: async () => okBody("A v B"), readCacheImpl: async () => null, writeCacheImpl: async () => {}, sleepImpl: async (ms) => sleeps.push(ms) });
+  assert.deepEqual(sleeps, [1500, 1500, 1500]);
+
+  const day = new Date(NOW).toISOString().slice(0, 10);
+  const stale = { sources: { thesportsdb: { requests: { [`${day}|Fighting`]: { fetchedAt: new Date(NOW - 2 * 3600_000).toISOString(), events: [{ id: "cal-x", title: "Cached Fight A vs B", start: NOW + 3600_000, end: null, category: "", platform: "", source: "thesportsdb" }] } } } } };
+  const out = await loadEventCalendar({ now: NOW, settings: { ...baseSettings(), cacheMinutes: 600 }, fetchImpl: async () => { throw new Error("fetch failed"); }, readCacheImpl: async () => stale, writeCacheImpl: async () => {}, sleepImpl: async () => {} });
   assert.equal(out.events.length, 1);
-  assert.equal(out.status.cached, true);
   assert.match(out.status.errors[0], /thesportsdb/);
 
-  const okFetch = async () => ({ ok: true, json: async () => ({ events: [{ strEvent: "Fresh C vs D", strTimestamp: "2026-12-19T22:00:00", strSport: "Fighting" }] }) });
-  const written = [];
-  const fresh = await loadEventCalendar({ now: NOW, settings, fetchImpl: okFetch, readCacheImpl: async () => null, writeCacheImpl: async (c) => written.push(c) });
-  assert.equal(fresh.events[0].title, "Fresh C vs D");
-  assert.equal(written.length, 1);
-
-  const disabled = await loadEventCalendar({ now: NOW, settings: { ...settings, enabled: false } });
+  const disabled = await loadEventCalendar({ now: NOW, settings: { ...baseSettings(), enabled: false } });
   assert.deepEqual(disabled.events, []);
 });
