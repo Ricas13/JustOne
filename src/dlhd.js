@@ -185,6 +185,8 @@ export function parseLoadMoreInfo(html) {
  * of the catalogue, so the caller falls back to the last-known-good list instead.
  * `fetchText(url)` is injected so this stays testable.
  */
+const MAX_LOAD_MORE_PAGES = 200;
+
 export async function fetchChannelCatalogue(firstPageHtml, baseUrl, fetchText) {
   const rows = parse247Html(firstPageHtml, baseUrl);
   const info = parseLoadMoreInfo(firstPageHtml);
@@ -195,21 +197,26 @@ export async function fetchChannelCatalogue(firstPageHtml, baseUrl, fetchText) {
   const seen = new Set(rows.map((row) => row.id));
   let offset = info.offset || rows.length;
   let lastSample = "";
-  for (let page = 0; page < Math.ceil(info.total / info.step) + 2 && seen.size < info.total; page++) {
+  // The server may return fewer rows than asked for (daddylivetv.top caps a reply at 200
+  // whatever `limit` says), so the offset advances by what actually came back, and the
+  // server's own `hasMore` flag ends the loop. The page cap only guards against a loop.
+  for (let page = 0; page < MAX_LOAD_MORE_PAGES && seen.size < info.total; page++) {
     const url = new URL(info.endpoint, `${String(baseUrl).replace(/\/+$/, "")}/`);
     url.searchParams.set("offset", String(offset));
     url.searchParams.set("limit", String(info.step));
     const body = await fetchText(url.toString());
     lastSample = String(body).replace(/\s+/g, " ").slice(0, 120);
     let html = String(body);
+    let hasMore = null;
     try {
       const parsed = JSON.parse(body);
       html = typeof parsed === "string" ? parsed : String(parsed?.html ?? parsed?.data ?? parsed?.content ?? "");
+      if (typeof parsed?.hasMore === "boolean") hasMore = parsed.hasMore;
     } catch { /* plain HTML */ }
-    const added = parse247Html(html, baseUrl).filter((row) => !seen.has(row.id));
-    if (!added.length) break;
-    for (const row of added) { seen.add(row.id); rows.push(row); }
-    offset += info.step;
+    const pageRows = parse247Html(html, baseUrl);
+    for (const row of pageRows) if (!seen.has(row.id)) { seen.add(row.id); rows.push(row); }
+    if (!pageRows.length || hasMore === false) break;
+    offset += pageRows.length;
   }
   if (rows.length < info.total * 0.97) {
     throw new Error(`DLHD channel list incomplete: ${rows.length} of ${info.total} channels (last load-more reply: "${lastSample}")`);
