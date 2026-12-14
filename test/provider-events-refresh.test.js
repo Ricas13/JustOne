@@ -26,6 +26,7 @@ process.env.DLHD_BASE_URL = base;
 process.env.DLHD_INCLUDE_SCHEDULE = "false";
 process.env.DLHD_FAIL_CLOSED = "false";
 process.env.PROVIDER_EVENT_TIMEZONE = "UTC";
+process.env.EVENT_CALENDAR_ENABLED = "false"; // never call external APIs from tests
 
 const { refreshCatalog } = await import("../src/catalog.js");
 const { loadSnapshot, saveSnapshot } = await import("../src/store.js");

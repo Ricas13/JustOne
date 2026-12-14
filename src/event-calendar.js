@@ -95,28 +95,48 @@ async function loadManual(file) {
   }
 }
 
-async function loadTheSportsDb({ key, sports, days, now, fetchImpl, timeoutMs }) {
-  const events = [];
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * One request per (day, sport), each cached on its own. The free tier rate-limits (HTTP 429),
+ * so requests are paced, and after a 429 the rest of the run is skipped; the next refresh fills
+ * in only the (day, sport) pairs still missing or stale instead of starting over.
+ */
+async function loadTheSportsDb({ key, sports, days, now, fetchImpl, timeoutMs, cached, cacheMs, delayMs, sleepImpl }) {
+  const requests = { ...(cached?.requests || {}) };
   const errors = [];
   const base = `https://www.thesportsdb.com/api/v1/json/${encodeURIComponent(key)}/eventsday.php`;
-  for (let offset = 0; offset < days; offset++) {
+  let rateLimited = false;
+  let needsPause = false; // pace only after a request that reached the API
+  for (let offset = 0; offset < days && !rateLimited; offset++) {
     const day = new Date(now + offset * DAY_MS).toISOString().slice(0, 10);
     for (const sport of sports) {
-      const url = `${base}?d=${day}&s=${encodeURIComponent(sport)}`;
+      const id = `${day}|${sport}`;
+      const age = now - Date.parse(requests[id]?.fetchedAt || "");
+      if (Array.isArray(requests[id]?.events) && Number.isFinite(age) && age >= 0 && age < cacheMs) continue;
+      if (needsPause && delayMs > 0) await sleepImpl(delayMs);
+      needsPause = false;
       try {
-        const response = await fetchImpl(url, {
+        const response = await fetchImpl(`${base}?d=${day}&s=${encodeURIComponent(sport)}`, {
           signal: AbortSignal.timeout(timeoutMs),
           headers: { "user-agent": "JustOne Catalog event-calendar/1.0", accept: "application/json" },
         });
+        needsPause = true;
+        if (response.status === 429) { rateLimited = true; throw new Error("HTTP 429 (rate limited; will retry on the next refresh)"); }
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        events.push(...parseTheSportsDbEvents(await response.json()));
+        requests[id] = { fetchedAt: new Date(now).toISOString(), events: parseTheSportsDbEvents(await response.json()) };
       } catch (error) {
         const cause = error?.cause?.code || error?.cause?.message;
-        errors.push(`${day} ${sport}: ${error.message}${cause ? ` (${cause})` : ""}`);
+        errors.push(`${id}: ${error.message}${cause ? ` (${cause})` : ""}`);
+        if (rateLimited) break;
       }
     }
   }
-  return { events, error: errors.length ? `thesportsdb: ${errors.length} request(s) failed, e.g. ${errors[0]}` : "" };
+  // Forget entries for days that have passed.
+  const horizonStart = new Date(now - DAY_MS).toISOString().slice(0, 10);
+  for (const id of Object.keys(requests)) if (id.slice(0, 10) < horizonStart) delete requests[id];
+  const events = Object.values(requests).flatMap((entry) => entry.events || []);
+  return { requests, events, error: errors.length ? `thesportsdb: ${errors.length} request(s) failed, e.g. ${errors[0]}` : "" };
 }
 
 /**
@@ -129,8 +149,9 @@ export async function loadEventCalendar({
   fetchImpl = fetch,
   readCacheImpl = readCache,
   writeCacheImpl = writeCache,
+  sleepImpl = sleep,
 } = {}) {
-  const status = { enabled: Boolean(settings?.enabled), sources: {}, errors: [], cached: false, events: 0 };
+  const status = { enabled: Boolean(settings?.enabled), sources: {}, errors: [], events: 0 };
   if (!settings?.enabled) return { events: [], status };
 
   const cache = await readCacheImpl();
@@ -143,35 +164,22 @@ export async function loadEventCalendar({
   if (manual.error) status.errors.push(manual.error);
 
   if (settings.sources.includes("thesportsdb")) {
-    const cached = cache?.sources?.thesportsdb;
-    const age = now - Date.parse(cached?.fetchedAt || "");
-    if (Array.isArray(cached?.events) && Number.isFinite(age) && age >= 0 && age < settings.cacheMinutes * 60_000) {
-      events.push(...cached.events);
-      status.sources.thesportsdb = cached.events.length;
-      status.cached = true;
-    } else {
-      const result = await loadTheSportsDb({
-        key: settings.theSportsDbKey,
-        sports: settings.sports,
-        days: settings.days,
-        now,
-        fetchImpl,
-        timeoutMs: settings.timeoutMs,
-      });
-      if (result.events.length || !result.error) {
-        nextCache.sources.thesportsdb = { fetchedAt: new Date(now).toISOString(), events: result.events };
-        events.push(...result.events);
-        status.sources.thesportsdb = result.events.length;
-      } else if (Array.isArray(cached?.events)) {
-        // Total failure: keep serving the last good fetch rather than nothing.
-        events.push(...cached.events);
-        status.sources.thesportsdb = cached.events.length;
-        status.cached = true;
-      } else {
-        status.sources.thesportsdb = 0;
-      }
-      if (result.error) status.errors.push(result.error);
-    }
+    const result = await loadTheSportsDb({
+      key: settings.theSportsDbKey,
+      sports: settings.sports,
+      days: settings.days,
+      now,
+      fetchImpl,
+      timeoutMs: settings.timeoutMs,
+      cached: cache?.sources?.thesportsdb,
+      cacheMs: settings.cacheMinutes * 60_000,
+      delayMs: settings.requestDelayMs ?? 0,
+      sleepImpl,
+    });
+    nextCache.sources.thesportsdb = { requests: result.requests };
+    events.push(...result.events);
+    status.sources.thesportsdb = result.events.length;
+    if (result.error) status.errors.push(result.error);
   }
 
   if (JSON.stringify(nextCache.sources) !== JSON.stringify(cache?.sources || {})) await writeCacheImpl(nextCache);

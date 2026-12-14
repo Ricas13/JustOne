@@ -57,3 +57,13 @@ test("DLHD mirror fallback tries the next base URL and remembers the working one
     config.dlhd.baseUrls = saved;
   }
 });
+
+test("empty DLHD pages are described so a bot challenge is distinguishable from a redesign", async () => {
+  const { describeEmptyDlhdPage } = await import("../src/catalog.js");
+  const challenge = describeEmptyDlhdPage("<html><head><title>Just a moment...</title></head><body>Enable JavaScript</body></html>");
+  assert.match(challenge, /title "Just a moment\.\.\."/);
+  assert.match(challenge, /bot\/JS challenge/);
+  const redesign = describeEmptyDlhdPage("<html><title>Channels</title><a href='/x'>x</a><a href='/y'>y</a></html>");
+  assert.match(redesign, /2 links/);
+  assert.doesNotMatch(redesign, /challenge/);
+});
