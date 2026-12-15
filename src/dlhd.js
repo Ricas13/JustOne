@@ -355,6 +355,10 @@ function referenceIdentity(kind, name, seed) {
   const suffix = hash(key,8);
   return { key, id:`${kind}-${short}-${suffix}`, tvgId:`justone.${kind}.${short}.${suffix}` };
 }
+// DLHD lists Benfica TV twice ("Benfica TV" and "BTV 1"); the bare BTV entry is
+// dropped so only one Benfica channel is created (provider "PT| BTV 1" rows
+// still match "Benfica TV" through the matcher's Benfica alias).
+const DUPLICATE_REFERENCE_NAMES = new Set(["btv 1", "btv"]);
 export function buildDlhdReference({ channels = [], schedule = { events:[] }, mode = "html" } = {}) {
   const staticRows = channels.map((ch)=>{
     const name = text(ch.name);
@@ -363,7 +367,7 @@ export function buildDlhdReference({ channels = [], schedule = { events:[] }, mo
       kind:"channel", dlhdId:text(ch.id), name, logo:text(ch.logo), aliases:[name], country, group:countryGroup(country),
       ...referenceIdentity("channel", name, ch.id || name),
     };
-  }).filter((row)=>row.name);
+  }).filter((row)=>row.name && !DUPLICATE_REFERENCE_NAMES.has(normalize(row.name)));
 
   const staticById = new Map(staticRows.filter((row)=>row.dlhdId).map((row)=>[String(row.dlhdId), row]));
   const staticByName = new Map();

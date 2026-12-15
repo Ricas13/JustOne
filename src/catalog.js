@@ -16,7 +16,7 @@ import {
 import { parseM3uStream } from "./m3u.js";
 import { builtInLineupChannels } from "./provider-order.js";
 import { loadEventCalendar } from "./event-calendar.js";
-import { canonicalGroup, canonicalIdentity, countryOf, isBackup, qualityOf, variantRank } from "./identity.js";
+import { canonicalGroup, canonicalIdentity, countryGroup, countryOf, isBackup, qualityOf, variantRank } from "./identity.js";
 import { enrichAndBuildGuide, epgHintsForChannelId, guideSummary, parseXmlTv } from "./epg.js";
 import { buildDlhdReference, fetchChannelCatalogue, parse247Html, parseProtectedChannels, parseProtectedSchedule, parseScheduleHtml } from "./dlhd.js";
 import { createDlhdMatcher, isEventLikeRow } from "./dlhd-matcher.js";
@@ -338,7 +338,9 @@ async function loadDlhdReference(previous) {
   };
 }
 
-function buildRawChannels(sourceRows, state, previous) {
+const INTERNATIONAL_GROUP = countryGroup("");
+
+export function buildRawChannels(sourceRows, state, previous) {
   const grouped = new Map();
   for (const item of sourceRows) {
     const ref = item.reference;
@@ -366,6 +368,13 @@ function buildRawChannels(sourceRows, state, previous) {
         : null,
     };
     channel.aliasNames.add(text(item.row.tvgName || item.row.name));
+    if (!override.group && ref?.kind !== "event") {
+      const rowCountry = countryOf(item.row);
+      if (rowCountry) {
+        channel.countryVotes ||= new Map();
+        channel.countryVotes.set(rowCountry, (channel.countryVotes.get(rowCountry) || 0) + 1);
+      }
+    }
     for (const alias of ref?.aliases || []) channel.aliasNames.add(text(alias));
     channel.variants.push({
       sourceId: item.source.id,
@@ -396,6 +405,13 @@ function buildRawChannels(sourceRows, state, previous) {
 
   for (const channel of channels) {
     const override = state.overrides?.[channel.id] || state.overrides?.[channel.key] || {};
+    if (channel.group === INTERNATIONAL_GROUP && channel.countryVotes?.size) {
+      // DLHD names such as "Magenta Sport 1" carry no country token; borrow the
+      // country the providers tag the matching rows with (DE| / UK| / PT| ...).
+      const [country] = [...channel.countryVotes.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
+      channel.group = countryGroup(country);
+    }
+    delete channel.countryVotes;
     channel.variants = orderVariantsBreadthFirst(channel.variants, state.sources || []);
     channel.aliasNames = [...channel.aliasNames];
     const requested = Number(override.number);

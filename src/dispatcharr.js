@@ -381,6 +381,8 @@ export function chooseManagedChannelSurvivor(matches = []) {
   })[0] || null;
 }
 
+const MIN_STATIC_FOR_ORPHAN_CLEANUP = 100;
+
 export async function reconcileDispatcharr(snapshot, { apply = false, client = new DispatcharrClient() } = {}) {
   if (apply && !config.dispatcharr.applyEnabled) {
     throw new Error("Dispatcharr apply is disabled. Set DISPATCHARR_APPLY_ENABLED=true after reviewing preview output.");
@@ -491,10 +493,16 @@ export async function reconcileDispatcharr(snapshot, { apply = false, client = n
 
   const desiredIds = new Set(desiredChannels.map((ch) => ch.tvgId));
   const allowedCountries = configuredStaticCountries();
+  // Orphaned static channels are only auto-deleted when the snapshot clearly
+  // holds a full lineup; a tiny/partial snapshot must never wipe Dispatcharr.
+  const desiredStatic = desiredChannels.filter((ch) => ch.referenceKind !== "event").length;
+  const staticCleanupSafe = desiredStatic >= MIN_STATIC_FOR_ORPHAN_CLEANUP;
   for (const ch of managed) {
     if (desiredIds.has(ch.tvg_id)) continue;
     const tvgId = String(ch.tvg_id || "");
-    if (tvgId.startsWith("justone.event.")) {
+    // Expired DLHD events and provider-only events (justone.pevent.*) are
+    // disposable by definition.
+    if (tvgId.startsWith("justone.event.") || tvgId.startsWith("justone.pevent.")) {
       actions.push({ action: "delete-stale-event", id: ch.id, tvgId, name: ch.name });
       if (apply) await client.request(`/api/channels/channels/${ch.id}/`, { method: "DELETE" });
       continue;
@@ -503,6 +511,13 @@ export async function reconcileDispatcharr(snapshot, { apply = false, client = n
     const country = explicitManagedCountry(ch);
     if (country && allowedCountries.size && !allowedCountries.has(country)) {
       actions.push({ action: "delete-policy-static", id: ch.id, tvgId, name: ch.name, country });
+      if (apply) await client.request(`/api/channels/channels/${ch.id}/`, { method: "DELETE" });
+      continue;
+    }
+    if (staticCleanupSafe) {
+      // Left over from an older naming/tvg-id scheme (or a channel that left the
+      // lineup): the current snapshot no longer wants it.
+      actions.push({ action: "delete-orphan-static", id: ch.id, tvgId, name: ch.name });
       if (apply) await client.request(`/api/channels/channels/${ch.id}/`, { method: "DELETE" });
       continue;
     }
@@ -522,7 +537,7 @@ export async function reconcileDispatcharr(snapshot, { apply = false, client = n
     counts,
     actions,
     note: readyForApply
-      ? "Channel reconciliation is ready to apply. Stale JustOne events will be removed; unknown static orphans remain non-destructive."
+      ? "Channel reconciliation is ready to apply. Stale JustOne events and orphaned static channels will be removed."
       : "Do not apply channel reconciliation yet. Resolve the reported blockers first.",
   };
 }

@@ -363,3 +363,22 @@ test("duplicate cleanup never deletes anything if survivor update fails", async 
     config.dispatcharr.applyEnabled = previousApply;
   }
 });
+
+test("channel preview deletes expired provider events and, with a full lineup, orphaned static channels", async () => {
+  const desired = Array.from({ length: 100 }, (_, i) => ({
+    referenceKind: "channel", tvgId: `justone.channel.keep-${i}`, name: `Keep ${i}`, group: "TV | UK", number: 1000 + i, variants: [{ url: "x" }],
+  }));
+  const client = new FakeReconcileClient({
+    channels: [
+      { id: 1, tvg_id: "justone.pevent.old", name: "Old provider event", streams: [] },
+      { id: 2, tvg_id: "justone.channel.espn-usa", name: "ESPN USA", streams: [] },
+      { id: 3, tvg_id: "other.channel", name: "Not managed", streams: [] },
+    ],
+    streams: desired.map((c, i) => ({ id: 100 + i, tvg_id: c.tvgId, name: `${c.name} [JO:000]` })),
+    groups: [{ id: 1, name: "TV | UK" }],
+  });
+  const result = await reconcileDispatcharr({ channels: desired }, { apply: false, client });
+  assert.ok(result.actions.some((row) => row.action === "delete-stale-event" && row.id === 1));
+  assert.ok(result.actions.some((row) => row.action === "delete-orphan-static" && row.id === 2));
+  assert.equal(result.actions.some((row) => row.id === 3), false);
+});
