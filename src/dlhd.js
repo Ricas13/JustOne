@@ -358,6 +358,10 @@ function referenceIdentity(kind, name, seed) {
 // DLHD lists Benfica TV twice ("Benfica TV" and "BTV 1"); the bare BTV entry is
 // dropped so only one Benfica channel is created (provider "PT| BTV 1" rows
 // still match "Benfica TV" through the matcher's Benfica alias).
+// DLHD also lists numbered feed slots ("BBC Stream 1" .. "BBC Stream 18"). They
+// are event overflow feeds, not channels, but the matcher maps every one of
+// them onto the same real channel's provider rows (e.g. BBC Scotland).
+const PLACEHOLDER_STREAM_RE = /^.+ stream \d+$/;
 const DUPLICATE_REFERENCE_NAMES = new Set(["btv 1", "btv"]);
 export function buildDlhdReference({ channels = [], schedule = { events:[] }, mode = "html" } = {}) {
   const staticRows = channels.map((ch)=>{
@@ -367,7 +371,7 @@ export function buildDlhdReference({ channels = [], schedule = { events:[] }, mo
       kind:"channel", dlhdId:text(ch.id), name, logo:text(ch.logo), aliases:[name], country, group:countryGroup(country),
       ...referenceIdentity("channel", name, ch.id || name),
     };
-  }).filter((row)=>row.name && !DUPLICATE_REFERENCE_NAMES.has(normalize(row.name)));
+  }).filter((row)=>row.name && !DUPLICATE_REFERENCE_NAMES.has(normalize(row.name)) && !PLACEHOLDER_STREAM_RE.test(normalize(row.name)));
 
   const staticById = new Map(staticRows.filter((row)=>row.dlhdId).map((row)=>[String(row.dlhdId), row]));
   const staticByName = new Map();

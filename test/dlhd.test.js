@@ -247,3 +247,12 @@ test("DLHD reference drops the duplicate bare BTV entry", () => {
   ] });
   assert.deepEqual(reference.channels.map((c) => c.name), ["Benfica TV Portugal"]);
 });
+
+test("DLHD reference drops numbered feed-slot placeholders such as BBC Stream 7", () => {
+  const reference = buildDlhdReference({ channels: [
+    { id: "1", name: "BBC One UK" },
+    { id: "2", name: "BBC Stream 7" },
+    { id: "3", name: "BBC Stream 18" },
+  ] });
+  assert.deepEqual(reference.channels.map((c) => c.name), ["BBC One UK"]);
+});
