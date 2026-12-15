@@ -35,6 +35,12 @@ export const config = {
   dlhdRefreshMinutes: intEnv("DLHD_REFRESH_MINUTES", 8 * 60),
   providerCacheMaxAgeMinutes: intEnv("PROVIDER_CACHE_MAX_AGE_MINUTES", 24 * 60),
 
+  accounts: {
+    // Xtream account metadata (player_api.php). 0 disables the scheduled check; manual refresh still works.
+    refreshMinutes: intEnv("ACCOUNT_REFRESH_MINUTES", 6 * 60),
+    concurrency: Math.max(1, intEnv("ACCOUNT_REFRESH_CONCURRENCY", 3)),
+    timeoutMs: Math.max(1000, intEnv("ACCOUNT_REQUEST_TIMEOUT_MS", 10000)),
+  },
   fetchTimeoutMs: intEnv("FETCH_TIMEOUT_MS", 30000),
   xmltvFetchTimeoutMs: intEnv("XMLTV_FETCH_TIMEOUT_MS", 5 * 60 * 1000),
   playlistFetchTimeoutMs: intEnv("PLAYLIST_FETCH_TIMEOUT_MS", 30 * 60 * 1000),

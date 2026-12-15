@@ -7,6 +7,7 @@ import { deriveXtreamXmltvUrl } from "./sources.js";
 const statePath = path.join(config.dataDir, "state.json");
 const snapshotPath = path.join(config.dataDir, "snapshot.json");
 const guidePath = path.join(config.dataDir, "guide.xml");
+const accountsPath = path.join(config.dataDir, "accounts.json");
 const providerCacheDir = path.join(config.dataDir, "provider-cache");
 
 const EMPTY_STATE = {
@@ -15,6 +16,7 @@ const EMPTY_STATE = {
   guides: [],
   aliases: {},
   overrides: {},
+  settings: {},
 };
 
 async function ensureDir() {
@@ -172,4 +174,17 @@ export async function loadGuide() {
 
 export async function saveGuide(xml) {
   await atomicWrite(guidePath, xml);
+}
+export async function loadAccounts() {
+  try {
+    const parsed = JSON.parse(await fs.readFile(accountsPath, "utf8"));
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch (error) {
+    if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
+    return {};
+  }
+}
+
+export async function saveAccounts(accounts) {
+  await atomicWrite(accountsPath, `${JSON.stringify(accounts, null, 2)}\n`);
 }
