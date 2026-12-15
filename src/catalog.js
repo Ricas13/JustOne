@@ -997,7 +997,7 @@ export async function refreshCatalog({ onProgress, sourceMode = "auto" } = {}) {
     dlhdStatus.providerEvents = providerEvents.status;
     dlhdStatus.unmatchedReferences = targetRefs
       .filter((ref) => !matchedRefIds.has(ref.id))
-      .slice(0, 200)
+      .slice(0, 1500)
       .map((ref) => ({ id: ref.id, kind: ref.kind, name: ref.name, group: ref.group || "" }));
   }
 

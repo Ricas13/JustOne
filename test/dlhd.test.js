@@ -153,7 +153,7 @@ test("fetchChannelCatalogue follows load-more (HTML and JSON replies) until the 
 test("a partial channel list is rejected instead of replacing the full one", async () => {
   const { fetchChannelCatalogue } = await import("../src/dlhd.js");
   const first = dlcPage([[1, "Alpha"], [2, "Beta"]], 2647);
-  await assert.rejects(fetchChannelCatalogue(first, "https://daddylivetv.top", async () => "<html>nothing</html>"), /incomplete: 2 of 2647 channels.*nothing/);
+  await assert.rejects(fetchChannelCatalogue(first, "https://daddylivetv.top", async () => "<html>nothing</html>", { sleep: async () => {} }), /incomplete: 2 of 2647 channels.*nothing/);
   const noEndpoint = first.replace(/data-endpoint="[^"]*"/, "");
   await assert.rejects(fetchChannelCatalogue(noEndpoint, "https://daddylivetv.top", async () => ""), /no load-more endpoint/);
 });
@@ -180,4 +180,40 @@ test("fetchChannelCatalogue copes with a server that caps each reply below the r
   assert.equal(rows.length, 11);
   assert.deepEqual(rows.map((r) => r.id), all.map(([id]) => String(id)));
   assert.deepEqual(requests, [3, 7]);
+});
+
+test("fetchChannelCatalogue retries a load-more page that returns an unrelated status line", async () => {
+  const { fetchChannelCatalogue } = await import("../src/dlhd.js");
+  const total = 400;
+  const link = (i) => `<a href="/watch.php?dlc=${1000 + i}" title="Chan ${i} live stream">x</a>`;
+  const first = `<div>${Array.from({ length: 100 }, (_, i) => link(i)).join("")}</div><div id="loadMoreWrap" data-offset="100" data-step="100" data-endpoint="/more.php?list=l"></div> Showing <b>100</b> of ${total} channels`;
+  const calls = [];
+  let glitches = 0;
+  const fetchText = async (url) => {
+    const offset = Number(new URL(url).searchParams.get("offset"));
+    calls.push(offset);
+    if (offset === 200 && glitches < 2) { glitches += 1; return "Status: ok Events: 160 | Added: 2 | Kept: 158 | Channels: 0 Scraped 160 events from 1 day(s), synced 0 channel names in "; }
+    const n = Math.min(100, total - offset);
+    return JSON.stringify({ html: Array.from({ length: n }, (_, i) => link(offset + i)).join(""), total, hasMore: offset + n < total });
+  };
+  const sleeps = [];
+  const rows = await fetchChannelCatalogue(first, "https://daddylivetv.top", fetchText, { sleep: async (ms) => { sleeps.push(ms); }, pageDelayMs: 10 });
+  assert.equal(rows.length, total);
+  assert.equal(new Set(rows.map((r) => r.id)).size, total);
+  assert.deepEqual(calls, [100, 200, 200, 200, 300]);
+  assert.ok(sleeps.includes(500) && sleeps.includes(1500));
+});
+
+test("fetchChannelCatalogue still ends on an explicit hasMore:false and fails when retries keep returning junk", async () => {
+  const { fetchChannelCatalogue } = await import("../src/dlhd.js");
+  const link = (i) => `<a href="/watch.php?dlc=${i}" title="C${i} live stream">x</a>`;
+  const first = `${link(1)}${link(2)}<div id="loadMoreWrap" data-offset="2" data-step="2" data-endpoint="/m.php"></div> Showing <b>2</b> of 100 channels`;
+  let n = 0;
+  await assert.rejects(
+    fetchChannelCatalogue(first, "https://x.top", async () => { n += 1; return "Status: ok"; }, { sleep: async () => {} }),
+    /incomplete: 2 of 100 channels.*Status: ok/
+  );
+  assert.equal(n, 4);
+  const done = await fetchChannelCatalogue(`${link(1)}<div id="loadMoreWrap" data-offset="1" data-step="1" data-endpoint="/m.php"></div> Showing <b>1</b> of 1 channels`, "https://x.top", async () => "", { sleep: async () => {} });
+  assert.equal(done.length, 1);
 });
