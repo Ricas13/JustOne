@@ -78,6 +78,8 @@ Event channels are published `PROVIDER_EVENT_LEAD_MINUTES` (default 60) before t
 
 `DLHD_BASE_URL` accepts several comma-separated mirrors, tried in order (the last working one first). If DLHD is unreachable **and no earlier list has been saved**, `DLHD_LINEUP_FALLBACK=true` (default) uses the built-in UK/PT/US lineups instead of failing; once a DLHD list has been saved it is reused as before.
 
+`DLHD_LINEUP_SUPPLEMENT` (default `PT`; `UK`, `US`, `ALL`, comma lists or `NONE`) adds the built-in lineup for those countries next to DLHD's list, for national channels DLHD does not carry (TVI, SIC, RTP...). Entries DLHD already lists are not duplicated.
+
 ## Architecture
 
 ```text

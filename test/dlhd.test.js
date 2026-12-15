@@ -217,3 +217,20 @@ test("fetchChannelCatalogue still ends on an explicit hasMore:false and fails wh
   const done = await fetchChannelCatalogue(`${link(1)}<div id="loadMoreWrap" data-offset="1" data-step="1" data-endpoint="/m.php"></div> Showing <b>1</b> of 1 channels`, "https://x.top", async () => "", { sleep: async () => {} });
   assert.equal(done.length, 1);
 });
+
+test("built-in Portuguese lineup supplements DLHD's list without duplicating channels DLHD already has", async () => {
+  const { lineupSupplementChannels } = await import("../src/catalog.js");
+  const { buildDlhdReference } = await import("../src/dlhd.js");
+  const { createDlhdMatcher } = await import("../src/dlhd-matcher.js");
+  const dlhd = [{ id: "9", name: "Sport TV 1" }, { id: "10", name: "Benfica TV" }];
+  const extra = lineupSupplementChannels(dlhd, ["PT"]).map((r) => r.name);
+  assert.ok(extra.includes("TVI Portugal") && extra.includes("RTP 1 Portugal") && extra.includes("SIC Portugal"));
+  assert.ok(!extra.includes("Sport TV 1 Portugal") && !extra.includes("Benfica TV Portugal"));
+  assert.deepEqual(lineupSupplementChannels(dlhd, ["NONE"]), []);
+  assert.ok(!lineupSupplementChannels(dlhd, ["PT"]).some((r) => /Sky|BBC/.test(r.name)));
+  const ref = buildDlhdReference({ channels: [...dlhd, ...lineupSupplementChannels(dlhd, ["PT"])], schedule: { events: [] }, mode: "t" });
+  const matcher = createDlhdMatcher(ref);
+  const hit = matcher.match({ name: "PT| TVI HD", group: "Portugal" });
+  assert.ok(hit.some((r) => r.name === "TVI Portugal"));
+  assert.ok(!matcher.match({ name: "PT| EUROSPORT 1 HD", group: "Portugal" }).some((r) => /^RTP/.test(r.name)));
+});
