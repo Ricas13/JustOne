@@ -20,7 +20,8 @@ export function auditLineups(snapshot, providerOrders) {
     const index = providerOrders?.countries?.[cc];
     if (!index) continue;
     const inCountry = channels.filter((c) => groupRe.test(String(c.group || ""))).sort((a, b) => a.number - b.number);
-    const outside = channels.filter((c) => !groupRe.test(String(c.group || "")));
+    // Channels already in another lineup country's group (UK/PT/US) belong there, not "elsewhere".
+    const outside = channels.filter((c) => !COUNTRIES.some(([, , re]) => re.test(String(c.group || ""))));
 
     const entries = new Map(); // position -> Set(names)
     for (const hit of index.values()) {

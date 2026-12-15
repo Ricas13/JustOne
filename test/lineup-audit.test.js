@@ -17,11 +17,12 @@ test("lineup audit reports present, elsewhere, missing, order and unordered chan
     ch(1002, "ITV1 UK", "TV | UK", 103),   // out of order: 103 after 501
     ch(1003, "Mystery UK", "TV | UK"),
     ch(4826, "Sky Sports Main Event", "TV | International"),
+    ch(2001, "Sky News Portugal", "TV | PT", 5),
   ] };
   const r = auditLineups(snapshot, orders).UK;
   assert.equal(r.entries, 4);
   assert.deepEqual(r.present.map((x) => x.position), [101, 103, 501]);
-  assert.deepEqual(r.elsewhere.map((x) => x.position), [401]);
+  assert.deepEqual(r.elsewhere.map((x) => x.position), [401]); // the Portuguese channel is not a UK "elsewhere" hit
   assert.match(r.elsewhere[0].where[0], /#4826 Sky Sports Main Event/);
   assert.deepEqual(r.missing, []);
   assert.equal(r.inversions.length, 1);
