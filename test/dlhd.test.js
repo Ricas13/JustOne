@@ -226,7 +226,8 @@ test("built-in Portuguese lineup supplements DLHD's list without duplicating cha
   const extra = lineupSupplementChannels(dlhd, ["PT"]).map((r) => r.name);
   assert.ok(extra.includes("TVI Portugal") && extra.includes("RTP 1 Portugal") && extra.includes("SIC Portugal"));
   // country-less DLHD entries pool every country, so the Portuguese-only channel is still added
-  assert.ok(extra.includes("Sport TV 1 Portugal") && !extra.includes("Benfica TV Portugal") && !extra.includes("BTV Portugal"));
+  assert.ok(extra.includes("Sport TV 1 Portugal") && extra.includes("Benfica TV Portugal") && !extra.includes("BTV Portugal"));
+  assert.ok(extra.includes("CNN Portugal") && !extra.includes("CNN Portugal Portugal") && !extra.includes("MTV Portugal Portugal"));
   // ...but an entry DLHD already lists for Portugal is not duplicated
   const withPt = lineupSupplementChannels([{ id: "5", name: "TVI Portugal" }], ["PT"]).map((r) => r.name);
   assert.ok(!withPt.includes("TVI Portugal") && withPt.includes("RTP 1 Portugal"));

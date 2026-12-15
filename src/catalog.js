@@ -219,11 +219,9 @@ export function lineupSupplementChannels(dlhdRows, countries = config.dlhd.lineu
   // replace the Portuguese "Sport TV 1 Portugal" (which keeps only Portuguese rows).
   const keyOf = (name) => `${base(name)}|${countryOf({ name }) || ""}`;
   const have = new Set((dlhdRows || []).map((row) => keyOf(row.name)));
-  // DLHD lists Benfica TV as "Benfica TV" and "BTV 1"; both already carry only Portuguese rows.
-  if ((dlhdRows || []).some((row) => /^(?:benfica tv|btv)\b/i.test(String(row.name || "")))) have.add(keyOf("Benfica TV Portugal"));
   // DLHD names its Portuguese channels "TVI Portugal", "RTP 1 Portugal"; use the same form.
   return builtInLineupChannels(countries)
-    .map((row) => ({ ...row, name: row.name.replace(/^BTV(?= PT$)/, "Benfica TV").replace(/ PT$/, " Portugal") }))
+    .map((row) => ({ ...row, name: row.name.replace(/^BTV(?= PT$)/, "Benfica TV").replace(/ Portugal PT$/, " Portugal").replace(/ PT$/, " Portugal") }))
     .filter((row) => !have.has(keyOf(row.name)));
 }
 
