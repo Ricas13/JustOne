@@ -180,3 +180,24 @@ test("bare BTV rows only match Benfica TV when they are Portuguese", () => {
   assert.ok(!ids({ name:"LT| BTV HD", tvgId:"btv.lt" }).includes("benfica"));
   assert.ok(ids({ name:"Benfica TV HD", group:"Portugal" }).includes("benfica"));
 });
+
+test("country-tagged, league-tagged and callsign references match their provider rows", async () => {
+  const { createDlhdMatcher } = await import("../src/dlhd-matcher.js");
+  const channel = (id, name) => ({ id, name, kind: "channel", group: "" });
+  const matcher = createDlhdMatcher({
+    channels: [
+      channel("ph", "beIN Sports 1 (PH)"), channel("fi", "Eurosport 1 (FI)"), channel("uk1", "Eurosport 1 (UK)"),
+      channel("fox", "FOX 14 EL Paso TX (Kfox)"), channel("nhl", "Boston Bruins (NHL)"), channel("l1", "Bradford City"),
+    ],
+    events: [],
+  });
+  const names = (name, group = "x") => matcher.match({ name, group }).map((r) => r.id);
+  assert.deepEqual(names("PH| BEIN SPORTS 1 HD"), ["ph"]);
+  assert.deepEqual(names("FI| EUROSPORT 1 HD"), ["fi"]);
+  assert.deepEqual(names("PT| EUROSPORT 1 HD"), [], "a PT feed must not satisfy the FI/UK references");
+  assert.deepEqual(names("FR| BEIN SPORTS 1 HD"), [], "another country's feed must not satisfy (PH)");
+  assert.deepEqual(names("US| FOX 14 (KFOX) EL PASO"), ["fox"]);
+  assert.deepEqual(names("US| FOX 14 (KXXX) SOMEWHERE"), []);
+  assert.deepEqual(names("US| NHL BOSTON BRUINS HD"), ["nhl"]);
+  assert.deepEqual(names("UK| L1 : Bradford City"), ["l1"]);
+});
