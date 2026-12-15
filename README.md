@@ -147,6 +147,29 @@ Provider B / account 1 / backup HD
 
 JustOne's native proxy enforces each source's `maxStreams`, shares one upstream connection between viewers of the same canonical channel, waits for real media bytes before committing a startup source, and fails over through the existing variant order when an upstream errors, stalls or ends. Dispatcharr is not part of the normal playback path.
 
+## Admin interface and provider account intelligence
+
+`/admin` is a single-page app (static files in `src/ui/`, no build step, no CDN) with a collapsible sidebar:
+Overview, Provider Playlists, Catalogue, EPG & Matching, Dispatcharr and Settings. A Streams view appears only
+when `STREAM_PROXY_ENABLED=true`.
+
+For Xtream-compatible playlist URLs (`get.php` / `playlist.php` with `username` and `password`) JustOne derives
+`player_api.php` on the same scheme, host, port and subdirectory, and reads `user_info`: `exp_date`, `status`,
+`auth`, `active_cons`, `max_connections`, `created_at`, `is_trial`. It never opens a stream to do this.
+
+* Checked when a playlist is added or its URL/credentials change, on its own schedule (default every 6 hours),
+  after scheduled provider refreshes when due, and on demand (single or bulk) from the Provider Playlists page.
+* Identical credentials share one request; concurrency and timeouts are bounded.
+  Env: `ACCOUNT_REFRESH_MINUTES` (0 = no scheduled checks), `ACCOUNT_REFRESH_CONCURRENCY`, `ACCOUNT_REQUEST_TIMEOUT_MS`.
+  The interval and warning thresholds can also be changed in Settings.
+* A failed check keeps the last known good data and marks it stale. Unsupported or unreachable account APIs never
+  affect playlist downloads or catalogue builds. Nothing is ever disabled or removed automatically.
+* A missing or malformed expiry is shown as unknown. Only an explicit `exp_date: null` is shown as "No expiry".
+* Colours: more than 30 days green, 8-30 amber, 1-7 orange, under 24 hours red, expired red, unknown grey.
+  Thresholds are configurable (Settings).
+* APIs: `GET /api/providers`, `GET /api/accounts`, `POST /api/accounts/refresh` (`{"ids":[...]}` optional),
+  `POST /api/sources/:id/account/refresh`, `GET|PUT /api/settings`. Credentials are never returned by these.
+
 ## Admin at `https://resolver.vpn4u.cc`
 
 JustOne joins the existing external Docker network **`media_net`** and publishes only its admin listener through Traefik.

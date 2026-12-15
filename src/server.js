@@ -7,16 +7,32 @@ import { provisionDispatcharrInputs } from "./dispatcharr.js";
 import { reconcileDispatcharr } from "./dispatcharr-epg.js";
 import { dispatcharrApplyManager } from "./dispatcharr-apply-manager.js";
 import { StreamManager } from "./stream-manager.js";
-import { loadGuide, loadSnapshot, loadState, newId, saveState } from "./store.js";
+import { loadAccounts, loadGuide, loadProviderCacheMeta, loadSnapshot, loadState, newId, saveAccounts, saveState } from "./store.js";
+import { createAccountManager, normaliseWarningDays } from "./xtream-account.js";
+import { adminAsset } from "./ui.js";
 import { duplicateSourceByUrl, normaliseSourceInput, parseBulkPlaylistText } from "./sources.js";
 import { json, readJsonBody, text } from "./util.js";
-import { ADMIN_HTML } from "./ui.js";
 
 export const streamManager = new StreamManager({
   loadSnapshot,
   loadState,
   options: config.streamProxy,
 });
+
+export const accountManager = createAccountManager({
+  loadState,
+  loadAccounts,
+  saveAccounts,
+  concurrency: config.accounts.concurrency,
+  timeoutMs: config.accounts.timeoutMs,
+  defaultRefreshMinutes: config.accounts.refreshMinutes,
+});
+
+function refreshAccountsInBackground(ids) {
+  // Account metadata is best-effort and must never delay or fail a playlist change.
+  const run = accountManager.refresh(ids);
+  if (!run.started) setTimeout(() => accountManager.refresh(ids), 2000).unref?.();
+}
 
 function relayUrlForChannel(channel) {
   return withStreamProxyKey(`${config.internalBaseUrl}/stream/${encodeURIComponent(channel.id)}.ts`);
@@ -65,6 +81,7 @@ async function addSource(req, res) {
   const row = { ...source, id: text(body.id || newId("src")) };
   state.sources.push(row);
   await saveState(state);
+  refreshAccountsInBackground([row.id]);
   return json(res, 201, row);
 }
 
@@ -97,8 +114,75 @@ async function addSourcesBulk(req, res) {
     added.push(row);
   }
 
-  if (added.length) await saveState(state);
+  if (added.length) {
+    await saveState(state);
+    refreshAccountsInBackground(added.map((row) => row.id));
+  }
   return json(res, 200, { added, skipped, counts: { added: added.length, skipped: skipped.length } });
+}
+
+async function readSettings() {
+  const state = await loadState();
+  const stored = state.settings || {};
+  const minutes = Number(stored.accountRefreshMinutes);
+  return {
+    accountRefreshMinutes: Number.isFinite(minutes) && minutes >= 0 ? minutes : config.accounts.refreshMinutes,
+    accountWarnings: normaliseWarningDays(stored.accountWarnings || {}),
+  };
+}
+
+async function updateSettings(body = {}) {
+  const state = await loadState();
+  const next = { ...(state.settings || {}) };
+  if (body.accountRefreshMinutes !== undefined) {
+    const minutes = Number(body.accountRefreshMinutes);
+    if (!Number.isFinite(minutes) || minutes < 0 || minutes > 7 * 24 * 60) throw new Error("accountRefreshMinutes must be between 0 and 10080");
+    next.accountRefreshMinutes = Math.floor(minutes);
+  }
+  if (body.accountWarnings !== undefined) {
+    const warn = normaliseWarningDays(body.accountWarnings || {});
+    const wantedAmber = Number(body.accountWarnings?.amber ?? body.accountWarnings?.amberDays);
+    const wantedOrange = Number(body.accountWarnings?.orange ?? body.accountWarnings?.orangeDays);
+    if (!(wantedOrange >= 1 && wantedAmber > wantedOrange)) throw new Error("warning thresholds need 1 <= orange < amber");
+    next.accountWarnings = warn;
+  }
+  state.settings = next;
+  await saveState(state);
+  return readSettings();
+}
+
+async function providerOverview() {
+  const [state, snapshot, accounts] = await Promise.all([loadState(), loadSnapshot(), accountManager.list()]);
+  const statuses = new Map((snapshot.sourceStatus || []).map((row) => [row.id, row]));
+  const rows = [];
+  for (const source of state.sources || []) {
+    const status = statuses.get(source.id) || null;
+    const cache = await loadProviderCacheMeta(source.id).catch(() => null);
+    let host = "";
+    try { host = new URL(source.url).host; } catch { /* keep blank */ }
+    const enabled = source.enabled !== false;
+    rows.push({
+      id: source.id,
+      name: source.name,
+      provider: source.provider,
+      account: source.account,
+      host,
+      enabled,
+      priority: source.priority,
+      maxStreams: source.maxStreams,
+      health: !enabled ? "disabled" : !status ? "pending" : status.ok ? "healthy" : "error",
+      error: status && !status.ok ? status.error || "failed" : null,
+      status: status && {
+        ok: status.ok, input: status.input || null, rows: status.rows ?? null, matched: status.matched ?? null,
+        outputMappings: status.outputMappings ?? null, epgCandidates: status.epgCandidates ?? null, seconds: status.seconds ?? null,
+      },
+      cache: cache && { cachedAt: cache.cachedAt || null, bytes: cache.bytes ?? null, rows: cache.rows ?? null },
+      outputUrl: enabled ? withInternalKey(`${config.internalBaseUrl}/m3u/source/${encodeURIComponent(source.id)}.m3u`) : null,
+      xtream: accounts.accounts[source.id]?.supported === true,
+      accountInfo: accounts.accounts[source.id] || null,
+    });
+  }
+  return { generatedAt: snapshot.generatedAt || null, settings: accounts.settings, accountRefreshRunning: accounts.running, providers: rows };
 }
 
 export function createAdminServer() {
@@ -126,8 +210,10 @@ export function createAdminServer() {
           streamProxy: { enabled: config.streamProxy.enabled, masterEnabled: config.streamProxy.enabled && config.streamProxy.masterEnabled },
         });
       }
-      if (req.method === "GET" && path === "/admin") {
-        return sendText(res, 200, ADMIN_HTML, "text/html; charset=utf-8");
+      if (req.method === "GET" && (path === "/admin" || path.startsWith("/admin/"))) {
+        const asset = adminAsset(path);
+        if (!asset) return json(res, 404, { error: "not found" });
+        return sendText(res, 200, asset.body, asset.type);
       }
 
       if (path.startsWith("/m3u/") || path.startsWith("/stream/") || path === "/epg/guide.xml") {
@@ -195,6 +281,27 @@ export function createAdminServer() {
       if (req.method === "GET" && path === "/api/sources") return json(res, 200, (await loadState()).sources);
       if (req.method === "POST" && path === "/api/sources") return await addSource(req, res);
       if (req.method === "POST" && path === "/api/sources/bulk") return await addSourcesBulk(req, res);
+      if (req.method === "GET" && path === "/api/providers") return json(res, 200, await providerOverview());
+      if (req.method === "GET" && path === "/api/accounts") return json(res, 200, await accountManager.list());
+      if (req.method === "POST" && path === "/api/accounts/refresh") {
+        const body = await readJsonBody(req).catch(() => ({}));
+        const ids = Array.isArray(body.ids) && body.ids.length ? body.ids.map(String) : null;
+        const run = accountManager.refresh(ids);
+        return json(res, 202, { started: run.started, running: true });
+      }
+      const accountMatch = /^\/api\/sources\/([^/]+)\/account\/refresh$/.exec(path);
+      if (req.method === "POST" && accountMatch) {
+        const id = decodeURIComponent(accountMatch[1]);
+        const state = await loadState();
+        if (!(state.sources || []).some((row) => row.id === id)) return json(res, 404, { error: "not found" });
+        const run = accountManager.refresh([id]);
+        await run.done;
+        return json(res, 200, { started: run.started, account: (await accountManager.list()).accounts[id] });
+      }
+      if (req.method === "GET" && path === "/api/settings") return json(res, 200, await readSettings());
+      if (req.method === "PUT" && path === "/api/settings") {
+        try { return json(res, 200, await updateSettings(await readJsonBody(req))); } catch (error) { return json(res, 400, { error: error.message }); }
+      }
       if (req.method === "GET" && path === "/api/guides") return json(res, 200, (await loadState()).guides);
       if (req.method === "POST" && path === "/api/guides") return await updateCollection(req, res, "guides", "epg");
 
@@ -221,7 +328,13 @@ export function createAdminServer() {
             const merged = normaliseSourceInput({ ...state.sources[index], ...body }, existingOther);
             const duplicate = duplicateSourceByUrl(existingOther, merged.url);
             if (duplicate) return json(res, 409, { error: "playlist URL already belongs to another source", existing: duplicate });
+            const urlChanged = merged.url !== state.sources[index].url;
             state.sources[index] = { ...merged, id };
+            if (urlChanged) {
+              await saveState(state);
+              refreshAccountsInBackground([id]);
+              return json(res, 200, state.sources[index]);
+            }
           } catch (error) {
             return json(res, 400, { error: error.message });
           }

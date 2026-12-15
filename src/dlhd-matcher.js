@@ -137,10 +137,32 @@ function normalizedBase(value) {
   return tokens.map(canonicalToken).join(" ");
 }
 
+const LEAGUES = "nhl|nba|nfl|mlb|ahl|mls|wnba";
+// Extra exact-lookup identities for club/team streams and US local stations, where
+// DLHD and providers order the same words differently:
+//   "Boston Bruins (NHL)"            <-> "NHL BOSTON BRUINS HD"
+//   "Bradford City"                  <-> "L1 : Bradford City"
+//   "FOX 14 EL Paso TX (Kfox)"       <-> "FOX 14 (KFOX) EL PASO"
+function extraBases(value, base) {
+  const out = [];
+  const raw = String(value || "");
+  const league = new RegExp(`\\((${LEAGUES})\\)\\s*$`, "i").exec(raw);
+  if (league) {
+    const rest = normalize(strippedChannelName(raw.replace(league[0], "")));
+    if (rest.split(" ").length >= 2) out.push(`${league[1].toLowerCase()} ${rest}`, rest);
+  }
+  const prefixed = new RegExp(`^(?:${LEAGUES}|league (?:one|two|1|2)) (.+)$`).exec(base);
+  if (prefixed && prefixed[1].split(" ").length >= 2) out.push(prefixed[1]);
+  const call = /^\s*(?:[A-Za-z]{2,4}\|\s*)?([A-Za-z]+)\s+(\d{1,2})\b[^()]*\(([KkWw][A-Za-z]{2,3})\)/.exec(raw);
+  if (call) out.push(normalize(`${call[1]} ${call[2]} ${call[3]}`));
+  return out;
+}
+
 function keyVariants(value) {
   const base = normalizedBase(value);
   if (!base) return [];
   const bases = new Set([base]);
+  for (const extra of extraBases(value, base)) if (extra) bases.add(extra);
   for (const alias of STATIC_ALIAS_INDEX.get(base) || []) bases.add(alias);
 
   const knownCorePatterns = [
@@ -252,8 +274,16 @@ export function createDlhdMatcher(reference, aliases = {}) {
   const tokenIndex = new Map();
   const refTokens = new Map();
   const refs = [...(reference?.channels || []), ...(reference?.events || [])];
+  // "beIN Sports 1 (PH)" only matches a row that is itself tagged PH. The country
+  // suffix is dropped for the lookup, but never lets another country's feed through.
+  const strictCountryIndex = new Map();
 
   for (const ref of reference?.channels || []) addIndex(staticIndex, [ref.name, ...(ref.aliases || [])], ref);
+  for (const ref of reference?.channels || []) {
+    const suffix = /\(([A-Za-z]{2,3})\)\s*$/.exec(ref.name || "");
+    if (!suffix || !countryOf({ name: ref.name, group: "" })) continue;
+    addIndex(strictCountryIndex, [String(ref.name).replace(suffix[0], "")], ref);
+  }
   for (const ref of reference?.events || []) {
     addIndex(eventTitleIndex, [ref.name], ref);
     addIndex(eventAliasIndex, (ref.aliases || []).slice(1), ref);
@@ -287,6 +317,17 @@ export function createDlhdMatcher(reference, aliases = {}) {
       for (const key of [...keyVariants(value), ...benficaAliasKeys(row, value).flatMap(keyVariants)]) {
         for (const ref of staticIndex.get(key) || []) {
           if (staticCountryCompatible(row, ref)) matches.set(ref.id, ref);
+        }
+      }
+    }
+
+    const rowCountry = countryOf(row);
+    if (rowCountry) {
+      for (const value of staticNames) {
+        for (const key of keyVariants(value)) {
+          for (const ref of strictCountryIndex.get(key) || []) {
+            if (countryOf({ name: ref.name, group: "" }) === rowCountry) matches.set(ref.id, ref);
+          }
         }
       }
     }
