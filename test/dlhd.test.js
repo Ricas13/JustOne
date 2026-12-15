@@ -225,7 +225,11 @@ test("built-in Portuguese lineup supplements DLHD's list without duplicating cha
   const dlhd = [{ id: "9", name: "Sport TV 1" }, { id: "10", name: "Benfica TV" }];
   const extra = lineupSupplementChannels(dlhd, ["PT"]).map((r) => r.name);
   assert.ok(extra.includes("TVI Portugal") && extra.includes("RTP 1 Portugal") && extra.includes("SIC Portugal"));
-  assert.ok(!extra.includes("Sport TV 1 Portugal") && !extra.includes("Benfica TV Portugal"));
+  // country-less DLHD entries pool every country, so the Portuguese-only channel is still added
+  assert.ok(extra.includes("Sport TV 1 Portugal") && !extra.includes("Benfica TV Portugal") && !extra.includes("BTV Portugal"));
+  // ...but an entry DLHD already lists for Portugal is not duplicated
+  const withPt = lineupSupplementChannels([{ id: "5", name: "TVI Portugal" }], ["PT"]).map((r) => r.name);
+  assert.ok(!withPt.includes("TVI Portugal") && withPt.includes("RTP 1 Portugal"));
   assert.deepEqual(lineupSupplementChannels(dlhd, ["NONE"]), []);
   assert.ok(!lineupSupplementChannels(dlhd, ["PT"]).some((r) => /Sky|BBC/.test(r.name)));
   const ref = buildDlhdReference({ channels: [...dlhd, ...lineupSupplementChannels(dlhd, ["PT"])], schedule: { events: [] }, mode: "t" });
