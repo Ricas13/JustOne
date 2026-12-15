@@ -214,11 +214,17 @@ async function freshDlhdScheduleFrom(base) {
 export function lineupSupplementChannels(dlhdRows, countries = config.dlhd.lineupSupplement) {
   if (!countries?.length || countries.includes("NONE")) return [];
   const base = (name) => normalize(String(name || "").replace(/\s*\((?:pt|uk|usa?)\)\s*$/i, "").replace(/\s+(?:pt|portugal|uk|usa)$/i, ""));
-  const have = new Set((dlhdRows || []).map((row) => base(row.name)));
+  // A built-in entry is only redundant when DLHD already lists the same channel *for the same
+  // country*. A country-less DLHD "Sport TV 1" pools every country's rows, so it does not
+  // replace the Portuguese "Sport TV 1 Portugal" (which keeps only Portuguese rows).
+  const keyOf = (name) => `${base(name)}|${countryOf({ name }) || ""}`;
+  const have = new Set((dlhdRows || []).map((row) => keyOf(row.name)));
+  // DLHD lists Benfica TV as "Benfica TV" and "BTV 1"; both already carry only Portuguese rows.
+  if ((dlhdRows || []).some((row) => /^(?:benfica tv|btv)\b/i.test(String(row.name || "")))) have.add(keyOf("Benfica TV Portugal"));
   // DLHD names its Portuguese channels "TVI Portugal", "RTP 1 Portugal"; use the same form.
   return builtInLineupChannels(countries)
-    .filter((row) => !have.has(base(row.name)))
-    .map((row) => ({ ...row, name: row.name.replace(/ PT$/, " Portugal") }));
+    .map((row) => ({ ...row, name: row.name.replace(/^BTV(?= PT$)/, "Benfica TV").replace(/ PT$/, " Portugal") }))
+    .filter((row) => !have.has(keyOf(row.name)));
 }
 
 async function loadDlhdReference(previous) {
