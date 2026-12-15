@@ -22,7 +22,7 @@ import { buildDlhdReference, fetchChannelCatalogue, parse247Html, parseProtected
 import { createDlhdMatcher, isEventLikeRow } from "./dlhd-matcher.js";
 import { excludeClaimedRows, parseProviderEventRow, providerEventRetainable, resolveProviderEvents, sameProviderOccurrence } from "./provider-events.js";
 import { loadCachedXmltv, saveCachedXmltv } from "./upstream-xmltv-cache.js";
-import { text, timeoutSignal } from "./util.js";
+import { normalize, text, timeoutSignal } from "./util.js";
 
 const MAX_EPG_CANDIDATES_PER_SOURCE = 50000;
 const EVENT_TIME_SLOP_MS = 4 * 60 * 60 * 1000;
@@ -209,6 +209,18 @@ async function freshDlhdScheduleFrom(base) {
   return { parsed, mode: "html" };
 }
 
+// Built-in lineup entries (TVI, SIC, RTP...) for the configured countries that DLHD's own
+// list does not already carry under the same name.
+export function lineupSupplementChannels(dlhdRows, countries = config.dlhd.lineupSupplement) {
+  if (!countries?.length || countries.includes("NONE")) return [];
+  const base = (name) => normalize(String(name || "").replace(/\s*\((?:pt|uk|usa?)\)\s*$/i, "").replace(/\s+(?:pt|portugal|uk|usa)$/i, ""));
+  const have = new Set((dlhdRows || []).map((row) => base(row.name)));
+  // DLHD names its Portuguese channels "TVI Portugal", "RTP 1 Portugal"; use the same form.
+  return builtInLineupChannels(countries)
+    .filter((row) => !have.has(base(row.name)))
+    .map((row) => ({ ...row, name: row.name.replace(/ PT$/, " Portugal") }));
+}
+
 async function loadDlhdReference(previous) {
   if (!config.dlhd.enabled) return { reference: null, status: { enabled: false } };
   const old = previous.dlhdReference || { channels: [], events: [], linearEvents: [] };
@@ -246,9 +258,10 @@ async function loadDlhdReference(previous) {
     console.warn("DLHD 24/7 list unavailable and none saved: using built-in UK/PT/US lineups");
   }
 
+  const supplement = channelsRaw ? lineupSupplementChannels(channelsRaw) : [];
   const mode = [channelsMode, scheduleMode].filter((x) => x !== "disabled").join("+") || "none";
   const freshStatic = buildDlhdReference({
-    channels: channelsRaw || [],
+    channels: [...(channelsRaw || []), ...supplement],
     schedule: { events: [] },
     mode,
   });
@@ -314,6 +327,7 @@ async function loadDlhdReference(previous) {
       channelsError,
       scheduleError,
       lineupFallback,
+      lineupSupplement: supplement.length,
       retainedChannels: !channelsRaw && channels.length > 0,
       retainedSchedule: !scheduleRaw && scheduleReferenceCount > 0,
     },

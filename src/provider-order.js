@@ -132,9 +132,11 @@ const US_NYC_LOCALS = [
 // is unreachable and no earlier DLHD list has been saved. One entry per
 // provider channel number; the country is appended so identity.countryOf can
 // place each channel in the right group.
-export function builtInLineupChannels() {
+export function builtInLineupChannels(countries = null) {
+  const wanted = countries ? new Set([...countries].map((c) => (String(c).toUpperCase() === "US" ? "USA" : String(c).toUpperCase()))) : null;
   const out = [];
   for (const [rows, suffix, prefix] of [[SKY_CURRENT, "UK", "uk"], [MEO_PT, "PT", "pt"], [US_NYC_LOCALS, "USA", "us"]]) {
+    if (wanted && !wanted.has("ALL") && !wanted.has(suffix)) continue;
     const seen = new Set();
     for (const row of rows) {
       if (seen.has(row.number)) continue;

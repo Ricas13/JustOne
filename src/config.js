@@ -83,6 +83,10 @@ export const config = {
     // UK/PT/US lineups instead of refusing to publish anything.
     lineupFallback: boolEnv("DLHD_LINEUP_FALLBACK", true),
     staticCountries: csvEnv("DLHD_STATIC_COUNTRIES", "ALL"),
+    // DLHD's 24/7 list has no national Portuguese/UK/US general channels (TVI, SIC, RTP,
+    // BBC One...). The built-in lineups for these countries are added next to DLHD's list
+    // so such channels keep a place in the catalogue. UK, PT, US, ALL or NONE.
+    lineupSupplement: csvEnv("DLHD_LINEUP_SUPPLEMENT", "PT"),
   },
   // Events listed by the IPTV providers themselves (numbered "LIVE EVENT 03 [Title]"
   // slots) that DLHD does not carry. They are clustered per event, attached to a
