@@ -187,7 +187,26 @@ export function parseLoadMoreInfo(html) {
  */
 const MAX_LOAD_MORE_PAGES = 200;
 
-export async function fetchChannelCatalogue(firstPageHtml, baseUrl, fetchText) {
+const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// One load-more reply, classified. `rows` are the channels found; `end` is true only
+// when the server explicitly says there is nothing more (hasMore === false).
+function readLoadMoreReply(body, baseUrl) {
+  let html = String(body);
+  let hasMore = null;
+  try {
+    const parsed = JSON.parse(body);
+    html = typeof parsed === "string" ? parsed : String(parsed?.html ?? parsed?.data ?? parsed?.content ?? "");
+    if (typeof parsed?.hasMore === "boolean") hasMore = parsed.hasMore;
+  } catch { /* plain HTML */ }
+  return { rows: parse247Html(html, baseUrl), end: hasMore === false };
+}
+
+export async function fetchChannelCatalogue(firstPageHtml, baseUrl, fetchText, {
+  sleep = defaultSleep,
+  pageDelayMs = 150,
+  retryDelaysMs = [500, 1500, 3000],
+} = {}) {
   const rows = parse247Html(firstPageHtml, baseUrl);
   const info = parseLoadMoreInfo(firstPageHtml);
   if (!info.total || rows.length >= info.total) return rows;
@@ -201,22 +220,37 @@ export async function fetchChannelCatalogue(firstPageHtml, baseUrl, fetchText) {
   // whatever `limit` says), so the offset advances by what actually came back, and the
   // server's own `hasMore` flag ends the loop. The page cap only guards against a loop.
   for (let page = 0; page < MAX_LOAD_MORE_PAGES && seen.size < info.total; page++) {
+    if (page > 0 && pageDelayMs > 0) await sleep(pageDelayMs);
     const url = new URL(info.endpoint, `${String(baseUrl).replace(/\/+$/, "")}/`);
     url.searchParams.set("offset", String(offset));
     url.searchParams.set("limit", String(info.step));
-    const body = await fetchText(url.toString());
-    lastSample = String(body).replace(/\s+/g, " ").slice(0, 120);
-    let html = String(body);
-    let hasMore = null;
-    try {
-      const parsed = JSON.parse(body);
-      html = typeof parsed === "string" ? parsed : String(parsed?.html ?? parsed?.data ?? parsed?.content ?? "");
-      if (typeof parsed?.hasMore === "boolean") hasMore = parsed.hasMore;
-    } catch { /* plain HTML */ }
-    const pageRows = parse247Html(html, baseUrl);
-    for (const row of pageRows) if (!seen.has(row.id)) { seen.add(row.id); rows.push(row); }
-    if (!pageRows.length || hasMore === false) break;
-    offset += pageRows.length;
+
+    // A reply with no channels and no explicit "no more" is not the end of the list: the
+    // site has been seen answering one page with an unrelated status line
+    // ("Status: ok Events: 160 ... synced 0 channel names"). Retry that page with a
+    // growing delay before giving up.
+    let reply = null;
+    for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
+      let body = "";
+      try {
+        body = await fetchText(url.toString());
+      } catch (error) {
+        lastSample = `request failed: ${error?.message || error}`;
+        body = null;
+      }
+      if (body !== null) {
+        lastSample = String(body).replace(/\s+/g, " ").slice(0, 120);
+        reply = readLoadMoreReply(body, baseUrl);
+        if (reply.rows.length || reply.end) break;
+      }
+      reply = null;
+      if (attempt < retryDelaysMs.length) await sleep(retryDelaysMs[attempt]);
+    }
+    if (!reply) break;
+
+    for (const row of reply.rows) if (!seen.has(row.id)) { seen.add(row.id); rows.push(row); }
+    if (!reply.rows.length || reply.end) break;
+    offset += reply.rows.length;
   }
   if (rows.length < info.total * 0.97) {
     throw new Error(`DLHD channel list incomplete: ${rows.length} of ${info.total} channels (last load-more reply: "${lastSample}")`);
