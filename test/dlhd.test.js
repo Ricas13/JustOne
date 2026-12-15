@@ -239,3 +239,11 @@ test("built-in Portuguese lineup supplements DLHD's list without duplicating cha
   assert.ok(hit.some((r) => r.name === "TVI Portugal"));
   assert.ok(!matcher.match({ name: "PT| EUROSPORT 1 HD", group: "Portugal" }).some((r) => /^RTP/.test(r.name)));
 });
+
+test("DLHD reference drops the duplicate bare BTV entry", () => {
+  const reference = buildDlhdReference({ channels: [
+    { id: "1", name: "Benfica TV Portugal" },
+    { id: "2", name: "BTV 1" },
+  ] });
+  assert.deepEqual(reference.channels.map((c) => c.name), ["Benfica TV Portugal"]);
+});

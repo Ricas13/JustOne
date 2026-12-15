@@ -67,3 +67,15 @@ test("empty DLHD pages are described so a bot challenge is distinguishable from 
   assert.match(redesign, /2 links/);
   assert.doesNotMatch(redesign, /challenge/);
 });
+
+test("suffix-less DLHD references take their country group from the provider rows", async () => {
+  const { buildRawChannels } = await import("../src/catalog.js");
+  const ref = { key: "channel|magenta sport 1", id: "channel-magenta-sport-1-x", tvgId: "justone.channel.magenta-sport-1.x", name: "Magenta Sport 1", group: "TV | International", kind: "channel" };
+  const source = { id: "s1", name: "S1", provider: "P", account: "A", maxStreams: 1 };
+  const row = (name) => ({ name, tvgName: name, tvgId: "", group: "EU | GERMANY MAGENTA SPORT", url: "http://x/1", logo: "" });
+  const out = buildRawChannels([
+    { reference: ref, source, row: row("DE| MAGENTA SPORT 1 FHD") },
+    { reference: ref, source, row: row("DE| MAGENTA SPORT 1 HD") },
+  ], { sources: [source] }, {});
+  assert.equal(out[0].group, "TV | Germany");
+});

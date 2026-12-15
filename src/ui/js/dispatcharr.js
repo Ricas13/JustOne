@@ -13,7 +13,7 @@ function metrics(counts, preferred = []) {
 function applySummary(preview) {
   const counts = preview?.counts || {};
   const parts = [];
-  for (const [key, label] of [["create", "create"], ["update", "update"], ["merge-duplicate-managed-channel", "merge duplicate channels"], ["delete-stale-event", "delete stale events"], ["delete-policy-static", "delete policy statics"], ["map-epg", "map EPG"]]) {
+  for (const [key, label] of [["create", "create"], ["update", "update"], ["merge-duplicate-managed-channel", "merge duplicate channels"], ["delete-stale-event", "delete stale events"], ["delete-orphan-static", "delete orphan channels"], ["delete-policy-static", "delete policy statics"], ["map-epg", "map EPG"]]) {
     if (Number(counts[key] || 0)) parts.push(`${counts[key]} ${label}`);
   }
   return parts.join(", ") || "no channel changes";
@@ -66,7 +66,7 @@ export default {
           ${gateInputs()}<div class="grid g-kpi" style="margin-top:12px">${metrics(di?.counts, ["m3u:create", "m3u:update", "m3u:disable", "m3u:unchanged", "epg:create", "epg:update", "epg:unchanged"])}</div>
           <div class="row" style="margin-top:14px"><button class="btn" id="d-prev-in">Preview inputs</button><button class="btn primary" id="d-prov" ${canProvision ? "" : "disabled"}>${s.busyInputs ? "Provisioning…" : "Provision + refresh"}</button></div></div>
         <div class="card"><div class="card-head"><div><h2>Channels + EPG</h2><p>Reconcile canonical channels, stream ordering, groups, logos and EPG mappings after Dispatcharr finishes importing the filtered feeds.</p></div></div>
-          ${gateChannels()}<div class="grid g-kpi" style="margin-top:12px">${metrics(dc?.counts, ["create", "update", "unchanged", "merge-duplicate-managed-channel", "map-epg", "epg-unchanged", "waiting-for-streams", "waiting-for-epg", "delete-stale-event", "duplicate-epg-entry"])}</div>
+          ${gateChannels()}<div class="grid g-kpi" style="margin-top:12px">${metrics(dc?.counts, ["create", "update", "unchanged", "merge-duplicate-managed-channel", "map-epg", "epg-unchanged", "waiting-for-streams", "waiting-for-epg", "delete-stale-event", "delete-orphan-static", "duplicate-epg-entry"])}</div>
           <div class="row" style="margin-top:14px"><button class="btn" id="d-prev-ch">Preview channel sync</button><button class="btn primary" id="d-apply" ${canApply ? "" : "disabled"}>${s.busyChannels ? "Applying…" : "Apply channel sync"}</button></div></div>
       </section>
       <details class="fold"><summary>Detailed sync actions</summary><div class="grid g-2" style="margin-top:10px"><div><h3>Input actions</h3><pre class="code">${esc(JSON.stringify(di?.actions || [], null, 2))}</pre></div><div><h3>Channel / EPG actions</h3><pre class="code">${esc(JSON.stringify(dc?.actions || [], null, 2))}</pre></div></div></details>`;
