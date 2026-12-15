@@ -79,3 +79,15 @@ test("suffix-less DLHD references take their country group from the provider row
   ], { sources: [source] }, {});
   assert.equal(out[0].group, "TV | Germany");
 });
+
+test("a country-less channel that resolves to a country and only repeats an explicit twin is dropped", async () => {
+  const { buildRawChannels } = await import("../src/catalog.js");
+  const source = { id: "s1", name: "S1", provider: "P", account: "A", maxStreams: 1 };
+  const mk = (name, key) => ({ key, id: key, tvgId: `justone.channel.${key}`, name, group: name.includes("Portugal") ? "TV | PT" : "TV | International", kind: "channel" });
+  const row = (n) => ({ name: `PT| SPORT TV 1 ${n}`, tvgName: "", tvgId: "", group: "PT| SPORTS", url: `http://x/${n}`, logo: "" });
+  const out = buildRawChannels([
+    { reference: mk("Sport TV 1", "a"), source, row: row("HD") },
+    { reference: mk("Sport TV 1 Portugal", "b"), source, row: row("HD") },
+  ], { sources: [source] }, {});
+  assert.deepEqual(out.map((c) => c.name), ["Sport TV 1 Portugal"]);
+});

@@ -16,7 +16,7 @@ import {
 import { parseM3uStream } from "./m3u.js";
 import { builtInLineupChannels } from "./provider-order.js";
 import { loadEventCalendar } from "./event-calendar.js";
-import { canonicalGroup, canonicalIdentity, countryGroup, countryOf, isBackup, qualityOf, variantRank } from "./identity.js";
+import { canonicalGroup, canonicalIdentity, countryGroup, countryOf, isBackup, qualityOf, stripCountryDecoration, variantRank } from "./identity.js";
 import { enrichAndBuildGuide, epgHintsForChannelId, guideSummary, parseXmlTv } from "./epg.js";
 import { buildDlhdReference, fetchChannelCatalogue, parse247Html, parseProtectedChannels, parseProtectedSchedule, parseScheduleHtml } from "./dlhd.js";
 import { createDlhdMatcher, isEventLikeRow } from "./dlhd-matcher.js";
@@ -401,17 +401,40 @@ export function buildRawChannels(sourceRows, state, previous) {
     .map((ch) => Number(ch.number)).filter((n) => Number.isFinite(n) && n >= 90000);
   let nextNumber = Math.max(999, ...staticOld) + 1;
   let nextEvent = Math.max(89999, ...eventOld) + 1;
-  const channels = [...grouped.values()].sort((a, b) => a.name.localeCompare(b.name));
+  let channels = [...grouped.values()].sort((a, b) => a.name.localeCompare(b.name));
 
   for (const channel of channels) {
-    const override = state.overrides?.[channel.id] || state.overrides?.[channel.key] || {};
     if (channel.group === INTERNATIONAL_GROUP && channel.countryVotes?.size) {
       // DLHD names such as "Magenta Sport 1" carry no country token; borrow the
       // country the providers tag the matching rows with (DE| / UK| / PT| ...).
       const [country] = [...channel.countryVotes.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
       channel.group = countryGroup(country);
+      channel.inferredCountry = country;
     }
     delete channel.countryVotes;
+  }
+
+  // A country-less DLHD "Sport TV 1" that resolved to Portugal duplicates the
+  // explicit "Sport TV 1 Portugal" when it carries nothing but the same rows.
+  const explicit = new Map();
+  for (const channel of channels) {
+    if (channel.referenceKind === "event" || channel.inferredCountry) continue;
+    const country = countryOf({ name: channel.name });
+    if (country) explicit.set(`${stripCountryDecoration(channel.name)}|${country}`, channel);
+  }
+  const dropped = new Set();
+  for (const channel of channels) {
+    if (!channel.inferredCountry) continue;
+    const twin = explicit.get(`${stripCountryDecoration(channel.name)}|${channel.inferredCountry}`);
+    if (!twin) continue;
+    const twinUrls = new Set(twin.variants.map((v) => v.url));
+    if (channel.variants.every((v) => twinUrls.has(v.url))) dropped.add(channel);
+  }
+  if (dropped.size) channels = channels.filter((channel) => !dropped.has(channel));
+
+  for (const channel of channels) {
+    const override = state.overrides?.[channel.id] || state.overrides?.[channel.key] || {};
+    delete channel.inferredCountry;
     channel.variants = orderVariantsBreadthFirst(channel.variants, state.sources || []);
     channel.aliasNames = [...channel.aliasNames];
     const requested = Number(override.number);
