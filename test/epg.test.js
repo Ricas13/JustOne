@@ -256,3 +256,24 @@ test("a tvg-id used by a single channel (or by regional siblings) is still trust
   const regional = ["East", "West"].map((r) => ({ id: r, key: `sportsnet ${r}`, tvgId: `justone.${r}`, name: `Sportsnet ${r}`, logo: "", aliasNames: [], variants: [{ originalTvgId: "a7tv.ro", name: `Sportsnet ${r}` }] }));
   assert.match(enrichAndBuildGuide(regional, [{ id: "guide", name: "Guide", parsed }], {}), /Step by Step/);
 });
+
+test("a pooled multi-country channel only takes programmes from the winning guide's country", () => {
+  const t = (h) => { const d = new Date(Date.now() + h * 3600000); return d.toISOString().replace(/[-:T]/g, "").slice(0, 14) + " +0000"; };
+  const prog = (id, h, title) => `<programme start="${t(h)}" stop="${t(h + 1)}" channel="${id}"><title>${title}</title></programme>`;
+  const parsed = parseXmlTv(`<?xml version="1.0"?><tv>
+    <channel id="eurosport1.pt"><display-name>Eurosport 1</display-name></channel>
+    <channel id="eurosport1.no"><display-name>Eurosport 1</display-name></channel>
+    ${prog("eurosport1.pt", 1, "Slalom PT")}${prog("eurosport1.pt", 2, "Biatlo PT")}${prog("eurosport1.pt", 3, "Ski PT")}
+    ${prog("eurosport1.no", 1, "Slalom NO")}${prog("eurosport1.no", 6, "Sykkel NO")}
+  </tv>`);
+  const channels = [{
+    id: "es1", key: "eurosport 1", tvgId: "justone.es1", name: "Eurosport 1", logo: "", aliasNames: [],
+    variants: [
+      { name: "PT| EUROSPORT 1 HD", originalTvgId: "eurosport1.pt" },
+      { name: "NO| EUROSPORT 1 HD", originalTvgId: "eurosport1.no" },
+    ],
+  }];
+  const xml = enrichAndBuildGuide(channels, [{ id: "g", name: "G", parsed }], {});
+  assert.match(xml, /Slalom PT/);
+  assert.doesNotMatch(xml, /NO<\/title>/);
+});

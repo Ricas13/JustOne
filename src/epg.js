@@ -1,5 +1,6 @@
 import { config } from "./config.js";
 import { addCategory, inferChannelCategory, needsSportsTag } from "./guide-categories.js";
+import { countryOf } from "./identity.js";
 import { normalize, stripTags, text, xmlDecode, xmlEscape } from "./util.js";
 
 const EPG_QUALITY_SUFFIXES = new Set(["hd", "fhd", "uhd", "4k", "sd", "hevc", "h264", "h265", "1080p", "720p", "2160p"]);
@@ -223,6 +224,12 @@ function findHits(channel, docs) {
     if (matchKind === "id") existing.matchKind = "id";
   }
 
+  const idCountry = new Map(); // guide channel id -> country of the provider row that carries it
+  for (const variant of variants) {
+    const id = String(variant.originalTvgId || "");
+    if (id && !idCountry.has(id)) idCountry.set(id, countryOf({ name: variant.name, tvgId: id }) || "");
+  }
+
   docs.forEach((doc, docOrder) => {
     for (const variant of variants) {
       const id = String(variant.originalTvgId || "");
@@ -247,7 +254,19 @@ function findHits(channel, docs) {
     }
   });
 
-  return [...candidates.values()].sort(compareGuideCandidates);
+  const ranked = [...candidates.values()].sort(compareGuideCandidates);
+  for (const hit of ranked) hit.country = idCountry.get(hit.sourceId) || "";
+  return ranked;
+}
+
+// A pooled channel (e.g. a country-less "Eurosport 1" fed by rows from twenty
+// countries) finds one guide per country. Only the winning guide's country may
+// contribute programmes; otherwise gaps get filled with another country's
+// schedule (a Norwegian programme inside the Portuguese channel).
+export function sameCountryCandidates(candidates) {
+  const home = candidates[0]?.country || "";
+  if (!home) return candidates;
+  return candidates.filter((hit) => !hit.country || hit.country === home);
 }
 
 
@@ -441,8 +460,8 @@ export function enrichAndBuildGuide(channels, docs, overrides = {}, { dlhdRefere
 
   for (const channel of channels) {
     const dropKeys = unreliable.get(channel.id);
-    const candidates = (candidatesByChannel.get(channel.id) || []).filter((hit) =>
-      !(dropKeys?.has(`${hit.doc.id}|${hit.sourceId}`) && !guideNameMatchesChannel(channel, hit.meta)));
+    const candidates = sameCountryCandidates((candidatesByChannel.get(channel.id) || []).filter((hit) =>
+      !(dropKeys?.has(`${hit.doc.id}|${hit.sourceId}`) && !guideNameMatchesChannel(channel, hit.meta))));
     const hit = candidates[0] || null;
     if (hit) {
       hits.set(channel.id, hit);
