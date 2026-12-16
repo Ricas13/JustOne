@@ -194,7 +194,7 @@ export function createAdminServer() {
       if (req.method === "GET" && path === "/") {
         return json(res, 200, {
           name: "JustOne Catalog",
-          purpose: "DLHD-filtered IPTV catalogue, matching and EPG control plane feeding Dispatcharr for Jellyfin playback",
+          purpose: "Internal catalogue and stream proxy",
           endpoints: ["/health", "/admin", "/api/catalog"],
         });
       }

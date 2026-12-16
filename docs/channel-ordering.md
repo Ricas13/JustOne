@@ -1,49 +1,24 @@
-# Channel ordering
+# Ordering
 
-JustOne keeps the top-level lineup in this order:
+The catalogue is ordered by region first, then by a fixed reference order inside each region:
 
-1. UK
-2. Portugal
-3. USA
-4. DLHD events grouped by sport/type
+1. Region A
+2. Region B
+3. Region C
+4. Everything else, grouped by type
 
-Static channels inside each country are ordered using a real TV-provider lineup rather than alphabetically.
+Inside a region, entries follow a published reference lineup rather than alphabetical order. Entries missing from the reference are kept and sorted alphabetically at the end of their region.
 
-## UK
+## Numbering
 
-Primary order: **Sky TV UK (England)**.
+Output numbers are assigned by JustOne itself and never collide, even when reference lineups reuse numbers:
 
-JustOne uses the Sky TV England lineup as a broad baseline and overlays current Sky Glass/Stream positions for the main entertainment, movie, sports, news and kids channels.
+- Region A: `1000+`
+- Region B: `2000+`
+- Region C: `3000+`
+- Everything else: `4000+`
+- Time-limited entries: `90000+`
 
-Examples:
+## Reference data
 
-- BBC One before BBC Two, ITV1, Channel 4 and Channel 5
-- BBC Three/Four in their Sky positions
-- Sky Cinema channels together in Sky order
-- Sky Sports Main Event through Sky Sports Mix in Sky order
-- TNT Sports 1-4 directly after the Sky Sports block
-
-## Portugal
-
-Primary order: **MEO**.
-
-The familiar MEO order is preserved, starting RTP 1, RTP 2, SIC, TVI, then Portuguese news/general channels and the sports block. Legacy Eleven Sports names occupy their DAZN successor positions.
-
-## USA
-
-Primary order: **DIRECTV Premier**, with New York local channels anchored to their local channel positions because the DLHD USA catalogue includes the New York affiliates.
-
-There is no single universal US channel numbering plan. JustOne therefore uses one consistent national provider rather than mixing Comcast, Spectrum, DISH and DIRECTV positions.
-
-## Fallback behaviour
-
-A provider position is only a sort key. JustOne continues to assign its own non-colliding output numbers:
-
-- UK: `1000+`
-- Portugal: `2000+`
-- USA: `3000+`
-- Events: `90000+`
-
-This preserves stable country blocks even where providers reuse channel numbers. Channels not found in the provider-order reference are retained and sorted alphabetically at the end of their own country block.
-
-Remote UK/US provider-lineup data is cached under `/data/provider-order-cache.json` for 24 hours. A fetch failure never breaks a catalogue refresh: JustOne uses the cached lineup where available and otherwise falls back to its built-in current anchors.
+Reference lineups are cached under `/data` for 24 hours. A failed fetch never breaks a refresh: the cached copy is used, and otherwise built-in defaults apply.
