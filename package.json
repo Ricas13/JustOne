@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Standalone DLHD-filtered IPTV catalogue, account allocator and MPEG-TS stream proxy for Jellyfin.",
+  "description": "Internal catalogue builder and stream proxy.",
   "scripts": {
     "start": "node src/index.js",
     "test": "node --test",
