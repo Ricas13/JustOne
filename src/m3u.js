@@ -1,8 +1,26 @@
 import { attr, text } from "./util.js";
 
+// The display name starts at the first comma after the attributes. Attribute values
+// may contain commas themselves (tvg-name="Rai Radio 1, Roma"), so quoted values are skipped.
+const EXTINF_HEAD_RE = /^#EXTINF:[^\s,"]*(?:\s+[\w-]+=(?:"[^"]*"|'[^']*'|[^\s,"']*))*\s*,/;
+
+function displayName(line) {
+  const head = EXTINF_HEAD_RE.exec(line)?.[0];
+  if (head) return line.slice(head.length);
+  // Stray quotes inside a value: the name follows the last quoted attribute.
+  const last = line.lastIndexOf('",');
+  return line.slice((last === -1 ? line.indexOf(",") : last + 1) + 1);
+}
+
+// Xtream playlists append the whole film and series library to the live channels.
+const VOD_URL_RE = /^https?:\/\/[^/]+\/(?:.+\/)?(?:movie|series)\/[^/]+\/[^/]+\/[^/]+$/i;
+export function isVodUrl(url) {
+  return VOD_URL_RE.test(String(url || ""));
+}
+
 function extinfMeta(line) {
   return {
-    name: text(line.slice(line.indexOf(",") + 1)),
+    name: text(displayName(line)),
     tvgId: attr(line, "tvg-id"),
     tvgName: attr(line, "tvg-name"),
     logo: attr(line, "tvg-logo"),
@@ -14,20 +32,24 @@ function extinfMeta(line) {
 function consumeLine(raw, state) {
   const line = String(raw || "").trim();
   if (line.startsWith("#EXTINF:")) {
-    state.meta = extinfMeta(line);
+    state.extinf = line; // parsed only once the URL shows the entry is wanted
     return null;
   }
-  if (state.meta && /^(https?|rtsp|rtmp):\/\//i.test(line)) {
-    const row = { ...state.meta, url: line };
-    state.meta = null;
-    return row;
+  if (state.extinf && /^(https?|rtsp|rtmp):\/\//i.test(line)) {
+    const extinf = state.extinf;
+    state.extinf = null;
+    if (state.skipVod && isVodUrl(line)) {
+      state.vod += 1;
+      return null;
+    }
+    return { ...extinfMeta(extinf), url: line };
   }
   return null;
 }
 
 export function parseM3u(body) {
   const rows = [];
-  const state = { meta: null };
+  const state = { extinf: null, vod: 0 };
   for (const raw of String(body || "").split(/\r?\n/)) {
     const row = consumeLine(raw, state);
     if (row) rows.push(row);
@@ -37,11 +59,12 @@ export function parseM3u(body) {
 
 // Incremental parser for very large provider playlists. The full M3U is never
 // materialised as one string or split into a giant array. Only the current line
-// and the current EXTINF metadata are retained while bytes arrive.
+// and the current EXTINF line are retained while bytes arrive.
 export async function parseM3uStream(readable, {
   onRow,
   onChunk,
   onProgress,
+  skipVod = false,
   progressIntervalBytes = 25 * 1024 * 1024,
   maxLineLength = 4 * 1024 * 1024,
 } = {}) {
@@ -49,7 +72,7 @@ export async function parseM3uStream(readable, {
     throw new Error("M3U response body is not streamable");
   }
   const decoder = new TextDecoder("utf-8");
-  const state = { meta: null };
+  const state = { extinf: null, skipVod, vod: 0 };
   let carry = "";
   let rows = 0;
   let bytes = 0;
@@ -66,7 +89,7 @@ export async function parseM3uStream(readable, {
     if (!onProgress) return;
     if (!force && bytes - lastProgressBytes < progressIntervalBytes) return;
     lastProgressBytes = bytes;
-    await onProgress({ rows, bytes });
+    await onProgress({ rows, bytes, vod: state.vod });
   }
 
   for await (const chunk of readable) {
@@ -87,7 +110,7 @@ export async function parseM3uStream(readable, {
   carry += decoder.decode();
   if (carry) await handle(carry);
   await progress(true);
-  return { rows, bytes };
+  return { rows, bytes, vod: state.vod };
 }
 
 function q(value) {

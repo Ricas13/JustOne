@@ -49,8 +49,24 @@ const COUNTRY_DEFINITIONS = [
   ["JO","Jordan",["jordan"],["jo"]], ["LB","Lebanon",["lebanon"],["lb"]], ["KW","Kuwait",["kuwait"],["kw"]],
   ["OM","Oman",["oman"],["om"]], ["BH","Bahrain",["bahrain"],["bh"]], ["GE","Georgia",["georgia"],["ge"]],
   ["AM","Armenia",["armenia"],["am"]], ["AZ","Azerbaijan",["azerbaijan"],["az"]], ["KZ","Kazakhstan",["kazakhstan"],["kz"]],
-  ["UZ","Uzbekistan",["uzbekistan"],["uz"]],
+  ["UZ","Uzbekistan",["uzbekistan"],["uz"]], ["HT","Haiti",["haiti"],["ht"]],
+  ["SR","Suriname",["suriname"],[]], ["AF","Afghanistan",["afghanistan"],[]],
 ];
+
+// Provider sections that span several countries. They are not countries, but a row
+// from one of them must not be treated as "country unknown" (which matches anything).
+const REGIONS = new Map([
+  ["XA", { name: "Arabic", aliases: ["arabic", "arabe", "arab"], members: ["AE","SA","QA","EG","IQ","JO","LB","KW","OM","BH","MA","DZ","TN"] }],
+  ["XY", { name: "Ex-Yugoslavia", aliases: ["ex yugoslavia", "exyu", "ex yu"], members: ["RS","HR","SI","BA","ME","MK"] }],
+  ["XC", { name: "Caribbean", aliases: ["caribbean"], members: ["JM","TT","DO","PR","HT"] }],
+  ["XL", { name: "Latin America", aliases: ["latin america", "latino", "el salvador", "honduras", "nicaragua"], members: ["AR","MX","CO","UY","PE","CL","EC","VE","BO","PY","CR","PA","DO","PR","BR"] }],
+]);
+
+// Non-ISO tags providers put before the pipe: "SW| SVT 1", "ARG| ESPN", "EXYU| E!".
+const NAME_TAGS = new Map(Object.entries({
+  sw: "SE", sh: "CH", ic: "IS", arg: "AR", srb: "RS", bih: "BA", ukr: "UA", arm: "AM", egy: "EG",
+  ksa: "SA", jor: "JO", afg: "AF", su: "SR", exyu: "XY", car: "XC", latino: "XL",
+}));
 
 const COUNTRY_BY_CODE = new Map(COUNTRY_DEFINITIONS.map(([code, name, aliases, codes]) => [code, { code, name, aliases, codes }]));
 const COUNTRY_CODE_TOKEN = new Map();
@@ -147,7 +163,18 @@ export function stripCountryDecoration(value) {
 }
 
 export function countryName(code) {
-  return COUNTRY_BY_CODE.get(String(code || "").toUpperCase())?.name || "";
+  const cc = String(code || "").toUpperCase();
+  return COUNTRY_BY_CODE.get(cc)?.name || REGIONS.get(cc)?.name || "";
+}
+
+export function isRegion(code) {
+  return REGIONS.has(code);
+}
+
+/** Unknown matches anything; a region matches itself and its member countries. */
+export function countriesCompatible(a, b) {
+  if (!a || !b || a === b) return true;
+  return Boolean(REGIONS.get(a)?.members.includes(b) || REGIONS.get(b)?.members.includes(a));
 }
 
 export function countryGroup(code) {
@@ -200,13 +227,37 @@ export function countryOf(row = {}) {
   // Explicit country information in a channel name/tvg-name outranks broad
   // provider grouping. Two-letter codes are only interpreted as boundary
   // tokens or separated tvg-id tokens, avoiding false positives such as "in".
-  const byName = countryFromName(`${row.name || ""} ${row.tvgName || ""}`);
-  if (byName) return byName;
+  const label = String(row.name || row.tvgName || "");
+  const tag = /^\s*([a-z]{2,6})(?:[-_ ][^|]{0,8})?\|/i.exec(label)?.[1].toLowerCase() || "";
+  const tagged = NAME_TAGS.get(tag);
+  if (tagged && !isRegion(tagged)) return tagged;
 
-  const byId = countryFromId(row.tvgId);
-  if (byId) return byId;
+  const found = countryFromName(`${row.name || ""} ${row.tvgName || ""}`) || countryFromId(row.tvgId);
+  // Inside a regional section only a member country is more specific than the region:
+  // "CAR| CNN" with tvg-id "cnn.us" is still the Caribbean feed.
+  if (tagged) return found && countriesCompatible(tagged, found) ? found : tagged;
+  // "AR|" is how providers tag Arabic, not Argentina (which they tag "ARG|").
+  if ((!found || found === "AR") && isArabicRow(row, tag)) {
+    return found ? "XA" : countryFromGroup(row.group) || "XA";
+  }
+  return found || countryFromGroup(row.group);
+}
 
-  return countryFromName(row.group || "");
+function isArabicRow(row, tag) {
+  if (/\bargentin/i.test(`${row.name || ""} ${row.tvgName || ""} ${row.group || ""}`)) return false;
+  return tag === "ar" || /^\s*AR\s*\||\barab(?:ic|e)?\b/i.test(String(row.group || ""));
+}
+
+function countryFromGroup(value) {
+  // "AM | CANADA" / "AR | EGYPT": the first part is a continent or language folder
+  // (Americas, Arabic), not Armenia or Argentina.
+  const folder = /^\s*(AM|AR)\s*\|\s*(?=\S)/i.exec(String(value || ""));
+  const rest = folder ? String(value).slice(folder[0].length) : value;
+  const country = countryFromName(rest || "");
+  if (country) return country;
+  const hay = ` ${normalize(rest)} `;
+  for (const [code, region] of REGIONS) if (region.aliases.some((alias) => hay.includes(` ${alias} `))) return code;
+  return "";
 }
 
 export function canonicalGroup(row) {
