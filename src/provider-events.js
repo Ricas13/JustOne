@@ -57,6 +57,31 @@ function validZone(zone) {
   }
 }
 
+/** "canada=America/New_York;france dazn=Europe/Paris" -> [{ re, zone }]; unusable entries are reported and skipped. */
+export function parseGroupTimezones(value) {
+  const out = [];
+  for (const entry of String(value || "").split(";").map((x) => x.trim()).filter(Boolean)) {
+    const at = entry.lastIndexOf("=");
+    const zone = entry.slice(at + 1).trim();
+    try {
+      if (at < 1) throw new Error("expected regex=Zone");
+      new Intl.DateTimeFormat("en-GB", { timeZone: zone });
+      out.push({ re: new RegExp(entry.slice(0, at).trim(), "i"), zone });
+    } catch (error) {
+      console.warn(`Ignoring event time zone rule "${entry}": ${error.message}`);
+    }
+  }
+  return out;
+}
+
+// Zone labels that can stand next to a full timestamp in a title.
+const TITLE_ZONES = new Map([
+  ["ET", "America/New_York"], ["EST", "America/New_York"], ["EDT", "America/New_York"],
+  ["CT", "America/Chicago"], ["PT", "America/Los_Angeles"], ["GMT", "UTC"], ["UTC", "UTC"], ["CET", "Europe/Paris"],
+]);
+// "8:00AM ET", optionally after "Dec 22", at the end of a title.
+const TITLE_CLOCK_RE = /\s*(?:\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2},?\s+)?\b(\d{1,2}):(\d{2})\s*(am|pm)?\s*(ET|EST|EDT|CT|PT|GMT|UTC|CET)\s*$/i;
+
 function zoneParts(ms, zone) {
   const parts = new Intl.DateTimeFormat("en-GB", {
     timeZone: zone,
@@ -168,12 +193,18 @@ function monthDayMs(zone, now, month, day, hour, minute, weekday = null) {
 const MAX_ROW_NAME_LENGTH = 600;
 const MAX_TITLE_LENGTH = 200;
 
-/** Text of the last "[...]" pair, found by scanning from the end (no per-match allocation). */
+/** Text of the last outermost "[...]" pair, found by scanning from the end (no per-match allocation). */
 function lastBracket(value) {
   const source = String(value || "");
   const close = source.lastIndexOf("]");
   if (close < 1) return "";
-  const open = source.lastIndexOf("[", close);
+  // "[Practice 3 [Main Broadcast] (UHD)]" is one title that contains brackets.
+  let open = -1;
+  for (let i = close - 1, depth = 1; i >= 0; i--) {
+    if (source[i] === "]") depth += 1;
+    else if (source[i] === "[" && --depth === 0) { open = i; break; }
+  }
+  if (open < 0) open = source.lastIndexOf("[", close);
   return open < 0 ? "" : text(source.slice(open + 1, close));
 }
 
@@ -209,7 +240,8 @@ export function parseProviderEventRow(row, options = {}) {
   return null;
 }
 
-function parseEventName(raw, row, { now = Date.now(), timezone = "UTC", groupRe = null } = {}) {
+function parseEventName(raw, row, { now = Date.now(), timezone: defaultZone = "UTC", groupTimezones = [], groupRe = null } = {}) {
+  const timezone = groupTimezones.find(({ re }) => re.test(String(row?.group || "")))?.zone || defaultZone;
   let inner = lastBracket(raw);
   if (!inner) return null;
   if (PLACEHOLDER_RE.test(inner) || /\b(?:no\s+event|event\s+only|live\s+during\s+events?)\b/i.test(inner)) return null;
@@ -224,6 +256,8 @@ function parseEventName(raw, row, { now = Date.now(), timezone = "UTC", groupRe 
 
   // Full timestamp, optionally with a "Z" / "+01:00" offset; without one it is
   // wall-clock time in the configured provider time zone.
+  inner = inner.replace(/\s*[-–|]?\s*\bstart:\s*(\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})?)/i, " ($1)")
+    .replace(/\s*[-–|]?\s*\bstop:\s*\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})?/i, " ");
   const iso = /\(\s*(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?\s*(Z|[+-]\d{2}(?::?\d{2})?)?\s*\)/i.exec(inner);
   if (iso) {
     const parts = [Number(iso[1]), Number(iso[2]), Number(iso[3]), Number(iso[4]), Number(iso[5]), Number(iso[6] || 0)];
@@ -235,7 +269,11 @@ function parseEventName(raw, row, { now = Date.now(), timezone = "UTC", groupRe 
       const offsetMs = offset ? (offset[1] === "-" ? -1 : 1) * (hours * 60 + minutes) * 60_000 : 0;
       start = offsetOk && calendarValid(...parts) ? Date.UTC(parts[0], parts[1] - 1, parts[2], parts[3], parts[4], parts[5]) - offsetMs : null;
     } else {
-      start = zonedTimeMs(timezone, ...parts);
+      // "Dec 22 8:00AM ET (2026-12-22 08:00:00)": the title names the zone of the same clock.
+      const label = TITLE_CLOCK_RE.exec(text(inner.slice(0, iso.index)));
+      const sameClock = label && to24h(label[1], label[3]) === parts[3] && Math.abs(Number(label[2]) - parts[4]) <= 1;
+      start = zonedTimeMs(sameClock ? TITLE_ZONES.get(label[4].toUpperCase()) : timezone, ...parts);
+      if (sameClock) inner = `${text(inner.slice(0, iso.index)).slice(0, label.index)} ${inner.slice(iso.index)}`;
     }
     if (start != null) timeSource = "title-timestamp";
     else explicitButInvalid = true;
@@ -247,6 +285,10 @@ function parseEventName(raw, row, { now = Date.now(), timezone = "UTC", groupRe 
   // full timestamp was already read, so date-like words in a title ("The Dec 25
   // 5pm Showdown") are never stripped.
   inner = inner.replace(/\*?\s*\|\s*UPCOMING\s*\|/i, " ");
+  // "Sat 21 Mar 3:55pm" -> "Sat Mar 21 3:55pm"
+  if (start == null) {
+    inner = inner.replace(/\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?,?\s+(?=(?:at\s+|@\s*)?\d{1,2}:\d{2})/i, "$2 $1 ");
+  }
   const dated = start == null && !explicitButInvalid
     ? /(?:\b(sun|mon|tue|wed|thu|fri|sat)[a-z]*\.?,?\s+)?\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(?:at\s+|@\s*)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?(?:\s*(ET|EST|EDT|CT|CST|CDT|PT|PST|PDT|MT|MST|MDT|BST|CET|CEST|GMT|UTC))?(?![\w:])/i.exec(inner)
     : null;
@@ -329,12 +371,13 @@ function parseEventName(raw, row, { now = Date.now(), timezone = "UTC", groupRe 
     inner = inner.slice(0, trailingClock.index);
   }
 
-  inner = text(inner.replace(LEADING_TAG_RE, "").replace(QUALITY_PREFIX_RE, "").replace(/^[-:|\s]+|[-:|\s]+$/g, ""));
+  inner = text(inner.replace(LEADING_TAG_RE, "").replace(QUALITY_PREFIX_RE, "").replace(/\s+\/\/\s+(?:UK|ET)\b.*$/, "").replace(/^[-:|\s]+|[-:|@\s]+$/g, ""));
   if (!inner || !/[a-z]/i.test(inner) || GENERIC_TITLE_RE.test(inner)) return null;
 
   const pipe = inner.split(/\s+\|\s+/).map(text).filter(Boolean);
   const title = pipe[0];
-  const competition = pipe.slice(1).join(" | ");
+  // DAZN appends the commentary language: "BCL (nl)".
+  const competition = pipe.slice(1).join(" | ").replace(/\s*\((?:nl|fr|en|de|es|it|pt)\)$/i, "");
   if (!title || title.length < 3 || title.length > MAX_TITLE_LENGTH || GENERIC_TITLE_RE.test(title) || PLACEHOLDER_RE.test(title)) return null;
 
   const matchup = MATCHUP_SPLIT_RE.test(title);
@@ -548,6 +591,70 @@ function createSignatureIndex(freq) {
   };
 }
 
+/** "Antwerp Giants - AEK" read as a fixture; null unless the title is exactly two dash-separated sides. */
+function dashedSignature({ title, qualifier }) {
+  const sides = stripQualifiers(title).split(/\s+[-–]\s+/);
+  if (sides.length !== 2) return null;
+  const signature = eventSignature(sides.join(" vs "), qualifier);
+  return signature.kind === "match" ? signature : null;
+}
+
+const PLACEHOLDER_SIDE_RE = /^(?:tbc|tba|tbd|winner|loser|team|player)\b/;
+
+/**
+ * Undated fixtures that cannot all be today's: one playlist section gives the same side two
+ * different opponents at overlapping times ("Gent vs Brann 8pm" and "Thun vs Gent 8pm"), which
+ * is several matchdays listed without a date. A calendar match or a dated title settles it.
+ */
+function contradictoryPlans(plans) {
+  const bySide = new Map();
+  for (const plan of plans) {
+    const { signature, items } = plan.cluster;
+    if (signature.kind !== "match") continue;
+    const sections = new Set(items.map((item) => `${item.source?.id}|${item.parsed.group}`));
+    for (const side of [signature.a, signature.b]) {
+      const name = [...side].sort().join(" ");
+      if (PLACEHOLDER_SIDE_RE.test(name)) continue;
+      for (const section of sections) {
+        const key = `${section}|${signature.qualifier}|${name}`;
+        bySide.set(key, [...(bySide.get(key) || []), plan]);
+      }
+    }
+  }
+  const out = new Set();
+  for (const group of bySide.values()) {
+    for (const a of group) {
+      if (a.cluster.clockOnly && group.some((b) => b !== a && a.start < b.end && b.start < a.end
+        && !signaturesMatch(a.cluster.signature, b.cluster.signature))) out.add(a);
+    }
+  }
+  return out;
+}
+
+/**
+ * Some providers write a fixture as "A - B". A dash is also used for "Day 12 - Afternoon
+ * Session", so it only counts as "vs" when another listing at a compatible time says "A vs B".
+ */
+function resolveDashedFixtures(entries, knownFixtures) {
+  const fixtures = [
+    ...entries.map((entry) => ({ signature: entry.signature, start: entry.item.parsed.start })),
+    ...knownFixtures,
+  ].filter(({ signature }) => signature.kind === "match");
+  const dashed = entries.filter((entry) => entry.signature.kind === "title")
+    .map((entry) => ({ entry, signature: dashedSignature(entry.item.parsed) })).filter(({ signature }) => signature);
+  if (!fixtures.length || !dashed.length) return;
+  const index = createSignatureIndex(new Map());
+  for (const fixture of fixtures) index.add(fixture.signature, fixture, timeBucket(fixture.start));
+  for (const { entry, signature } of dashed) {
+    const start = entry.item.parsed.start;
+    for (const fixture of index.candidates(signature, start)) {
+      if (!startsCompatible(fixture.start, start) || !signaturesMatch(fixture.signature, signature)) continue;
+      Object.assign(entry, { signature, key: signatureKey(signature), size: signatureTokens(signature).length });
+      break;
+    }
+  }
+}
+
 /**
  * Group rows that describe the same event.
  *
@@ -560,11 +667,12 @@ function createSignatureIndex(freq) {
  * `stats.comparisons` counts signature comparisons and `stats.candidates` the
  * candidates examined (used by tests).
  */
-export function clusterProviderEvents(items, stats = null) {
+export function clusterProviderEvents(items, stats = null, knownFixtures = []) {
   const entries = items.map((item) => {
     const signature = eventSignature(item.parsed.title, item.parsed.qualifier);
     return { item, signature, key: signatureKey(signature), size: signatureTokens(signature).length };
   });
+  resolveDashedFixtures(entries, knownFixtures);
   const freq = new Map();
   for (const entry of entries) for (const token of new Set(signatureTokens(entry.signature))) freq.set(token, (freq.get(token) || 0) + 1);
   entries.sort((a, b) => b.size - a.size
@@ -616,9 +724,9 @@ export function clusterProviderEvents(items, stats = null) {
 // ---------------------------------------------------------------------------
 
 function displayTitle(cluster) {
-  // Prefer the most informative (longest) title among members.
+  // Prefer the most informative (longest) title among members, then the fullest competition name.
   return [...cluster.items.map((x) => x.parsed)]
-    .sort((a, b) => b.title.length - a.title.length)[0];
+    .sort((a, b) => b.title.length - a.title.length || b.competition.length - a.competition.length)[0];
 }
 
 function categoryFor(group) {
@@ -764,6 +872,7 @@ export function resolveProviderEvents({
     capped: 0,
     unremembered: 0,
     overflowSuppressed: 0,
+    contradictory: 0,
     mappings: 0,
   };
 
@@ -779,7 +888,11 @@ export function resolveProviderEvents({
 
   // 1. Cluster, then attach clusters that DLHD already lists.
   const fresh = [];
-  for (const cluster of clusterProviderEvents(items)) {
+  const knownFixtures = [
+    ...dlhdSignatures.map(({ ref, signature }) => ({ signature, start: ref.start ?? null })),
+    ...calendarSignatures.map(({ event, signature }) => ({ signature, start: event.start ?? null })),
+  ];
+  for (const cluster of clusterProviderEvents(items, null, knownFixtures)) {
     status.clusters += 1;
     const attached = dlhdSignatures.find((candidate) =>
       signaturesMatch(candidate.signature, cluster.signature) && startsCompatible(candidate.ref.start ?? null, cluster.start));
@@ -956,6 +1069,7 @@ export function resolveProviderEvents({
   };
 
   // 4. Publish.
+  const contradictory = contradictoryPlans(planned);
   const built = [];
   for (const plan of planned) {
     if (plan.suppressed) { status.suppressed += 1; continue; }
@@ -963,6 +1077,7 @@ export function resolveProviderEvents({
     if (plan.needsMemory && !plan.expired && !registry[plan.id]) { status.unremembered += 1; continue; }
     if (plan.expired) { status.expired += 1; continue; }
     if (plan.notYet) { status.notYetActive += 1; continue; }
+    if (contradictory.has(plan)) { status.contradictory += 1; continue; }
     const { cluster, lead, category, id } = plan;
     const name = lead.competition ? `${lead.competition}: ${lead.title}` : lead.title;
     const aliases = [...new Set([lead.title, ...cluster.items.map((x) => x.parsed.title)])];

@@ -16,11 +16,11 @@ import {
 import { parseM3uStream } from "./m3u.js";
 import { builtInLineupChannels } from "./provider-order.js";
 import { loadEventCalendar } from "./event-calendar.js";
-import { canonicalGroup, canonicalIdentity, countryGroup, countryOf, isBackup, qualityOf, stripCountryDecoration, variantRank } from "./identity.js";
+import { canonicalGroup, canonicalIdentity, countryGroup, countryOf, isBackup, isRegion, qualityOf, stripCountryDecoration, variantRank } from "./identity.js";
 import { enrichAndBuildGuide, epgHintsForChannelId, guideSummary, parseXmlTv } from "./epg.js";
 import { buildDlhdReference, fetchChannelCatalogue, parse247Html, parseProtectedChannels, parseProtectedSchedule, parseScheduleHtml } from "./dlhd.js";
 import { createDlhdMatcher, isEventLikeRow } from "./dlhd-matcher.js";
-import { excludeClaimedRows, parseProviderEventRow, providerEventRetainable, resolveProviderEvents, sameProviderOccurrence } from "./provider-events.js";
+import { excludeClaimedRows, parseGroupTimezones, parseProviderEventRow, providerEventRetainable, resolveProviderEvents, sameProviderOccurrence } from "./provider-events.js";
 import { loadCachedXmltv, saveCachedXmltv } from "./upstream-xmltv-cache.js";
 import { normalize, text, timeoutSignal } from "./util.js";
 
@@ -227,7 +227,9 @@ export function lineupSupplementChannels(dlhdRows, countries = config.dlhd.lineu
 
 async function loadDlhdReference(previous) {
   if (!config.dlhd.enabled) return { reference: null, status: { enabled: false } };
-  const old = previous.dlhdReference || { channels: [], events: [], linearEvents: [] };
+  // A reference saved from the built-in lineups is not a last-known-good DLHD list.
+  const saved = previous.dlhdReference || { channels: [], events: [], linearEvents: [] };
+  const old = String(saved.mode || "").includes("lineup-fallback") ? { ...saved, channels: [] } : saved;
   let channelsRaw = null;
   let scheduleRaw = null;
   let channelsMode = "disabled";
@@ -262,7 +264,7 @@ async function loadDlhdReference(previous) {
     console.warn("DLHD 24/7 list unavailable and none saved: using built-in UK/PT/US lineups");
   }
 
-  const supplement = channelsRaw ? lineupSupplementChannels(channelsRaw) : [];
+  const supplement = channelsRaw && !lineupFallback ? lineupSupplementChannels(channelsRaw) : [];
   const mode = [channelsMode, scheduleMode].filter((x) => x !== "disabled").join("+") || "none";
   const freshStatic = buildDlhdReference({
     channels: [...(channelsRaw || []), ...supplement],
@@ -311,7 +313,8 @@ async function loadDlhdReference(previous) {
 
   const scheduleReferenceCount = events.length + linearEvents.length;
   const missingRequired = (config.dlhd.include247 && !channels.length)
-    || (config.dlhd.includeSchedule && !scheduleReferenceCount);
+    // The lineup fallback exists for when DLHD is down, and then the schedule is down too.
+    || (config.dlhd.includeSchedule && !scheduleReferenceCount && !lineupFallback);
   if (missingRequired && config.dlhd.failClosed) {
     const detail = [channelsError && `channels: ${channelsError}`, scheduleError && `schedule: ${scheduleError}`]
       .filter(Boolean).join("; ");
@@ -446,7 +449,9 @@ export function buildRawChannels(sourceRows, state, previous) {
 }
 
 function staticCountry(row, ref) {
-  return countryOf(row) || countryOf({ name: ref?.name || "", group: ref?.group || "" });
+  const country = countryOf(row);
+  if (country && !isRegion(country)) return country;
+  return countryOf({ name: ref?.name || "", group: ref?.group || "" }) || country;
 }
 
 export function mappingAllowedForCountries(row, ref, countries) {
@@ -532,6 +537,7 @@ async function scanSource(source, matcher, allowedCountries, onProgress, sourceM
   try {
     stats = await parseM3uStream(readable, {
       maxLineLength: config.playlistMaxLineLength,
+      skipVod: true,
       onChunk: cacheHandle ? async (chunk) => { await cacheHandle.write(chunk); } : undefined,
       onRow: (row) => {
         if (!matcher) {
@@ -564,13 +570,14 @@ async function scanSource(source, matcher, allowedCountries, onProgress, sourceM
           epgCandidates.push({ source, row, directMatched: accepted > 0 });
         }
       },
-      onProgress: ({ rows, bytes }) => {
+      onProgress: ({ rows, bytes, vod }) => {
         report(onProgress, {
           phase: "scanning-source",
           currentSource: source.name,
           sourceId: source.id,
           sourceInput: input,
           rows,
+          vodSkipped: vod,
           bytes,
           megabytes: Number((bytes / 1024 / 1024).toFixed(1)),
           matchedInputRows,
@@ -893,6 +900,7 @@ export async function refreshCatalog({ onProgress, sourceMode = "auto" } = {}) {
     ? {
         now: refreshNow,
         timezone: config.providerEvents.timezone,
+        groupTimezones: parseGroupTimezones(config.providerEvents.groupTimezones),
         groupRe: new RegExp(config.providerEvents.groups, "i"),
         maxRows: config.providerEvents.maxRowsPerSource,
       }
@@ -942,6 +950,7 @@ export async function refreshCatalog({ onProgress, sourceMode = "auto" } = {}) {
         input: scanned.input,
         cachedAt: scanned.cachedAt,
         rows: scanned.rows,
+        vodSkipped: scanned.vod,
         matched: scanned.matchedInputRows,
         outputMappings: scanned.kept.length,
         epgCandidates: scanned.epgCandidates.length,
@@ -950,7 +959,7 @@ export async function refreshCatalog({ onProgress, sourceMode = "auto" } = {}) {
         seconds: elapsedSeconds(sourceStarted),
       };
       sourceStatus.push(status);
-      console.log(`Source ${source.name}: ${status.input}; ${status.rows.toLocaleString()} rows / ${status.megabytes} MB; ${status.matched.toLocaleString()} input rows matched; ${status.outputMappings.toLocaleString()} mappings; ${status.epgCandidates.toLocaleString()} EPG candidate rows; ${status.seconds}s`);
+      console.log(`Source ${source.name}: ${status.input}; ${status.rows.toLocaleString()} live rows (${status.vodSkipped.toLocaleString()} films/episodes skipped) / ${status.megabytes} MB; ${status.matched.toLocaleString()} input rows matched; ${status.outputMappings.toLocaleString()} mappings; ${status.epgCandidates.toLocaleString()} EPG candidate rows; ${status.seconds}s`);
     } catch (error) {
       const status = { id: source.id, name: source.name, ok: false, error: error.message, seconds: elapsedSeconds(sourceStarted) };
       sourceStatus.push(status);
@@ -1024,7 +1033,7 @@ export async function refreshCatalog({ onProgress, sourceMode = "auto" } = {}) {
     const st = providerEvents.status;
     console.log(
       `Provider events: ${st.candidateRows} candidate rows -> ${st.clusters} events; ${st.created} created, `
-      + `${st.attachedToDlhd} attached to DLHD events, ${st.calendarMatched} matched to the event calendar, ${st.expired} expired, ${st.notYetActive} not yet active, ${st.estimatedTimes} with estimated times, ${st.capped} over the cap`,
+      + `${st.attachedToDlhd} attached to DLHD events, ${st.calendarMatched} matched to the event calendar, ${st.expired} expired, ${st.notYetActive} not yet active, ${st.estimatedTimes} with estimated times, ${st.contradictory} undated and contradictory, ${st.capped} over the cap`,
     );
   }
 

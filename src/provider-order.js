@@ -141,7 +141,9 @@ export function builtInLineupChannels(countries = null) {
     for (const row of rows) {
       if (seen.has(row.number)) continue;
       seen.add(row.number);
-      out.push({ id: `lineup-${prefix}-${row.number}`, name: `${row.name} ${suffix}`, logo: "" });
+      // Bare "BTV" is ambiguous (see dlhd-matcher.js); publish it under its full name.
+      const name = row.name === "BTV" ? "Benfica TV" : row.name;
+      out.push({ id: `lineup-${prefix}-${row.number}`, name: `${name} ${suffix}`, logo: "" });
     }
   }
   return out;

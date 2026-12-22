@@ -1,4 +1,4 @@
-import { countryOf, strippedChannelName } from "./identity.js";
+import { countriesCompatible, countryOf, strippedChannelName } from "./identity.js";
 import { normalize } from "./util.js";
 
 const COUNTRY_WORDS = new Set([
@@ -6,7 +6,8 @@ const COUNTRY_WORDS = new Set([
   "italy","it","canada","ca","australia","au","romania","poland","sweden","norway","denmark","finland","ireland",
   "netherlands","nl","belgium","ch","switzerland","austria","greece","turkey","serbia","croatia","israel","mexico",
   "brazil","argentina","new","zealand","nz","india","japan","korea","china","russia","bulgaria","slovakia","cz",
-  "england","scotland","wales"
+  // "Scotland" and "Wales" are not here: BBC Scotland and BBC One Wales are channels of their own.
+  "england"
 ]);
 const NUMBER_WORDS = new Map([
   ["one","1"],["two","2"],["three","3"],["four","4"],["five","5"],
@@ -24,6 +25,11 @@ const EVENT_BORING_TOKENS = new Set([
 const EVENT_LIKE_RE = /(?:\bvs\.?\b|\bv\b|\bx\b|@|\bppv\b|\bevents?\b|\b(?:final|semifinal|semi-final|quarterfinal|quarter-final|qualifying|practice|race|round|stage|session)\b)/i;
 const EVENT_GROUP_RE = /(?:\blive\s*events?\b|\bppv\b|\bespn\s*plus\b|\bdazn\b|\bflo\b|\bfanatiz\b|\bmax\s*ppv\b|\bncaa\b|\bnfl\b|\bnba\b|\bnhl\b|\bmlb\b|\bmls\b)/i;
 const EVENT_EPG_CARRIER_RE = /(?:\bsports?\b|\bfutbol\b|\bfutebol\b|\bsoccer\b|\bfootball\b|\btennis\b|\bbasketball\b|\bvolleyball\b|\bhandball\b|\bhockey\b|\bbaseball\b|\bcricket\b|\brugby\b|\bgolf\b|\bracing\b|\bmotorsport\b|\bmma\b|\bboxing\b|\bwrestling\b|\bufc\b|\bespn\b|\bdazn\b|\bbein\b|\btnt\s*sports?\b|\bfox\s*sports?\b|\bpremiere\b|\bsportv\b|\btyc\b|\bfanatiz\b|\btudn\b|\bgol\s*tv\b|\bclaro\s*sports?\b|\bsky\s*sports?\b|\beurosport\b|\bsupersport\b|\barena\s*sport\b)/i;
+// Codec / frame-rate labels say nothing about which channel a row is.
+const ENCODING_RE = /\b(?:hevc|h\.?26[45]|50\s*fps|60\s*fps)\b/gi;
+const EMPTY_SLOT_RE = /\[\s*event\s*only\s*\]/i;
+// Section dividers such as "✦●✦ USA QMJHL ✦●✦" or "##### SPORTS #####".
+const DIVIDER_RE = /^[^\p{L}\p{N}\s([{"'|]{2,}.*[^\p{L}\p{N}\s)\]}"'|.!?+]{2,}$/u;
 const DECORATION_BRACKET_RE = /^(?:event\s*only|ppv|live|bk|backup|alt|hd|fhd|uhd|sd|km|bg)$/i;
 
 // Deliberate brand/callsign equivalents only. These add exact lookup keys and
@@ -31,6 +37,18 @@ const DECORATION_BRACKET_RE = /^(?:event\s*only|ppv|live|bk|backup|alt|hd|fhd|uh
 // which makes aliases such as DAZN 1 <-> Eleven Sports 1 safe across GB/PT.
 const STATIC_ALIAS_GROUPS = [
   ["bbc four", "bbc 4"],
+  ["u and dave", "dave"], ["u and gold", "gold"], ["u and drama", "drama"], ["u and alibi", "alibi"],
+  ["u and yesterday", "yesterday"], ["u and eden", "eden"],
+  ["discovery channel", "discovery"],
+  ["national geographic", "national geographic channel", "nat geo", "nat geographic"],
+  ["national geographic wild", "nat geo wild"],
+  ["disney junior", "disney jr"],
+  ["disney cinema", "sky disney cinema"],
+  ["v tvi", "tvi v"],
+  // Sky's film channels are listed with and without "Cinema". Not Comedy: that is a separate channel.
+  ["sky premiere", "sky cinema premiere"], ["sky hits", "sky cinema hits"], ["sky family", "sky cinema family"],
+  ["sky action", "sky cinema action"], ["sky greats", "sky cinema greats"], ["sky thriller", "sky cinema thriller"],
+  ["sky drama", "sky cinema drama"],
   // Bare "BTV" is also a Bulgarian, Lithuanian, Indian and Bangladeshi channel,
   // so it is only treated as Benfica TV for Portuguese rows (see BENFICA_BTV below).
   ["benfica tv", "benfica tv 1"],
@@ -63,7 +81,7 @@ const STATIC_ALIAS_GROUPS = [
   ["spectrum sportsnet", "spectrum sports net"],
   ["sky cinema select", "sky select"],
   ["sky cinema animation", "sky animation"],
-  ["sky cinema sci fi horror", "sky cinema sci fi and horror", "sky cinema sci fi & horror", "sky sci fi horror", "sky scifi horror"],
+  ["sky cinema sci fi horror", "sky cinema sci fi and horror", "sky cinema sci fi & horror", "sky sci fi horror", "sky scifi horror", "sky cinema scifi", "sky cinema scifi horror"],
   ["tudn", "tudn network"],
   ["tvi reality", "tvi reality 24 7", "tvi reality 24/7"],
   ["eleven sports 1", "dazn eleven 1", "dazn 1", "dazn 01"],
@@ -126,7 +144,10 @@ function canonicalToken(token) {
 }
 
 function normalizedBase(value) {
-  let base = normalize(strippedChannelName(cleanEventDecorations(value)));
+  let base = normalize(strippedChannelName(cleanEventDecorations(value))
+    .replace(ENCODING_RE, " ")
+    // "ITV+1" is ITV1 an hour late, not ITV1.
+    .replace(/\bITV\s*\+\s*1\b/i, "ITV1 plus1"));
   base = base
     .replace(/\bgalavisi n\b/g, "galavision")
     .replace(/\bgalavisi o n\b/g, "galavision");
@@ -235,17 +256,41 @@ function addIndex(map, values, row) {
   }
 }
 
-// "PT| BTV 1 HD" is Benfica TV; "LT| BTV HD" / "BG| BTV" / "IN| BTV" are not.
-const BARE_BTV_KEYS = new Set(["btv", "btv 1"]);
-function benficaAliasKeys(row, value) {
-  if (!BARE_BTV_KEYS.has(normalizedBase(value))) return [];
-  return countryOf(row) === "PT" ? ["benfica tv"] : [];
+// Short names that only identify a channel within one country: "PT| BTV 1 HD" is
+// Benfica TV; "LT| BTV HD" / "BG| BTV" / "IN| BTV" are not.
+const COUNTRY_ALIASES = {
+  PT: { btv: ["benfica tv"], "btv 1": ["benfica tv"], star: ["star channel"] },
+  GB: { cnn: ["cnn international"], "bbc 4 cbeebies": ["bbc four", "cbeebies"], "bbc 3 cbbc": ["bbc three", "cbbc"] },
+};
+function countryAliasKeys(row, value) {
+  return COUNTRY_ALIASES[countryOf(row)]?.[normalizedBase(value)] || [];
+}
+
+const compact = (value) => normalize(value).replace(/\s+/g, "");
+// Providers reuse or mistype tvg-ids (an "AHC" row tagged as AMC). An id is only
+// believed when the row's own name has at least one word in common with it, or says
+// nothing at all ("PROVIDER SLOT 004").
+const GENERIC_NAME_WORDS = new Set(["tv", "hd", "the", "channel", "network", "provider", "slot", "live", "event"]);
+// Sister channels whose tvg-id is that of the main channel.
+const SISTER_CHANNELS = new Set(["mtv u", "geo kahani"]);
+// "UK| DISCOVERY CHANNEL HD ( US )" is the American feed inside the UK section.
+const FOREIGN_FEED_RE = /\(\s*(US|USA|UK)\s*\)/i;
+function isForeignFeed(row, value) {
+  const label = FOREIGN_FEED_RE.exec(value)?.[1].toUpperCase();
+  return Boolean(label) && !countriesCompatible(countryOf(row), label === "UK" ? "GB" : "US");
+}
+function idAgreesWithName(row, ref) {
+  if (SISTER_CHANNELS.has(normalizedBase(row?.name || row?.tvgName))) return false;
+  const target = `${compact(tvgIdName(row?.tvgId))}|${compact(ref?.name)}`;
+  const words = normalizedBase(row?.name || row?.tvgName).split(" ")
+    .filter((word) => (word.length > 1 || /\d/.test(word)) && !GENERIC_NAME_WORDS.has(word));
+  return words.every((word) => /^\d+$/.test(word)) || words.some((word) => target.includes(word));
 }
 
 function staticCountryCompatible(row, ref) {
   const rowCountry = countryOf(row);
   const refCountry = countryOf({ name: ref?.name || "", group: ref?.group || "" });
-  return !rowCountry || !refCountry || rowCountry === refCountry;
+  return countriesCompatible(rowCountry, refCountry);
 }
 
 function tvgIdName(value) {
@@ -308,28 +353,30 @@ export function createDlhdMatcher(reference, aliases = {}) {
 
   function match(row) {
     const rawNames = namesFor(row);
-    const staticNames = [...rawNames, tvgIdName(row?.tvgId)].filter(Boolean);
     const matches = new Map();
-
-    // TVG IDs are used only for exact static identity lookup. They never feed
-    // the event fuzzy matcher, so opaque IDs cannot accidentally create events.
-    for (const value of staticNames) {
-      for (const key of [...keyVariants(value), ...benficaAliasKeys(row, value).flatMap(keyVariants)]) {
-        for (const ref of staticIndex.get(key) || []) {
-          if (staticCountryCompatible(row, ref)) matches.set(ref.id, ref);
-        }
-      }
-    }
+    if (rawNames.some((value) => DIVIDER_RE.test(value.trim()))) return [];
 
     const rowCountry = countryOf(row);
-    if (rowCountry) {
-      for (const value of staticNames) {
-        for (const key of keyVariants(value)) {
-          for (const ref of strictCountryIndex.get(key) || []) {
-            if (countryOf({ name: ref.name, group: "" }) === rowCountry) matches.set(ref.id, ref);
-          }
+    const matchStatic = (value, accept = () => true) => {
+      for (const key of [...keyVariants(value), ...countryAliasKeys(row, value).flatMap(keyVariants)]) {
+        for (const ref of staticIndex.get(key) || []) {
+          if (staticCountryCompatible(row, ref) && accept(ref)) matches.set(ref.id, ref);
+        }
+        if (!rowCountry) continue;
+        for (const ref of strictCountryIndex.get(key) || []) {
+          if (countryOf({ name: ref.name, group: "" }) === rowCountry && accept(ref)) matches.set(ref.id, ref);
         }
       }
+    };
+
+    // An empty numbered slot ("UK| BBC EVENT 01 [EVENT ONLY]") is not the BBC.
+    if (!rawNames.some((value) => EMPTY_SLOT_RE.test(value) || isForeignFeed(row, value))) {
+      for (const value of rawNames) matchStatic(value);
+      // The name is the better evidence; the TVG ID only helps when the name is not
+      // recognised. IDs never feed the event fuzzy matcher, so opaque IDs cannot
+      // accidentally create events.
+      const idName = tvgIdName(row?.tvgId);
+      if (!matches.size && idName) matchStatic(idName, (ref) => idAgreesWithName(row, ref));
     }
 
     for (const value of rawNames) {

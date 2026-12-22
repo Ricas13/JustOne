@@ -26,6 +26,13 @@ Then open the admin interface on the host and port you configured, and sign in w
 
 All settings are environment variables; `.env.example` lists every option with a short comment. Keep real keys and URLs in `.env` only, never in the repository.
 
+### How sources are read
+
+- On-demand entries are skipped; only live entries are matched.
+- If the reference list is unreachable and none was saved earlier, the built-in lineups are used.
+- Times in event titles are read in `PROVIDER_EVENT_TIMEZONE`, except in the sections listed in `PROVIDER_EVENT_GROUP_TIMEZONES`.
+- Undated fixtures are taken as today's. If one section gives a team two different opponents at overlapping times, those fixtures are held back until a date or the event calendar confirms one.
+
 ## Development
 
 ```bash

@@ -29,13 +29,23 @@ const EVENT_TYPE_ORDER = [
 const EVENT_TYPE_RANK = new Map(EVENT_TYPE_ORDER.map((name, index) => [name, index]));
 const COUNTRY_RANK = new Map([["GB", 0], ["PT", 1], ["US", 2]]);
 
+// Provider section names that give away the sport when the title does not
+// ("UEFA PPV", "UK RuGBI EVENTS"). Only consulted when nothing else matched.
+const SECTION_TYPES = [
+  [/\b(?:uefa|epl|efl|scottish)\b/, "Football"],
+  [/\brugbi\b/, "Rugby"],
+  [/\bhandboll\b/, "Handball"],
+  [/\bdart\b/, "Darts"],
+];
+const EVENT_TYPES = new Set(["Combat Sports", "Motorsport", "Athletics", "Cycling", "Music", "TV & Entertainment"]);
+
 export function eventTypeFor(ref = {}) {
   const hay = normalize(`${ref.category || ""} ${ref.name || ref.title || ""}`);
 
-  if (/\b(?:nfl|american football|college football)\b/.test(hay)) return "American Football";
+  if (/\b(?:nfl|american football|college football|ncaa football)\b/.test(hay)) return "American Football";
   // Named bowl games only: "Hollywood Bowl" concerts and rugby "Bowl" finals are not American football.
   if (/\b(?:super|rose|orange|sugar|cotton|fiesta|peach|citrus|gator|alamo|liberty|pinstripe|music city|holiday) bowl\b/.test(hay) && !/\b(?:concert|halftime|festival)\b/.test(hay)) return "American Football";
-  if (/\b(?:basketball|nba|wnba|euroleague|acb|vtb united league|liga femenina|eurocup|baloncesto)\b/.test(hay)) return "Basketball";
+  if (/\b(?:basketball|nba|wnba|euroleague|acb|vtb united league|liga femenina|eurocup|baloncesto|bcl|betclic elite)\b/.test(hay)) return "Basketball";
   if (/\b(?:baseball|mlb|beisbol)\b/.test(hay)) return "Baseball";
   if (/\b(?:ice hockey|nhl|khl|mhl|ahl|echl|qmjhl|ohl|ushl|whl|euro hockey tour)\b/.test(hay)) return "Ice Hockey";
   if (/\b(?:handball)\b/.test(hay)) return "Handball";
@@ -57,7 +67,10 @@ export function eventTypeFor(ref = {}) {
 
   if (/\b(?:soccer|football|futsal|premier league|champions league|europa league|conference league|la liga|liga i|liga 1|liga 2|serie a|serie b|allsvenskan|superettan|brasileirao|eredivisie|bundesliga|mls|nws|copa|cup|division|league one|league two|national league|eerste divisie|challenger pro league|pro league|primeira liga|segunda liga|serie [abc]|ligue [123]|eliteserien|ekstraklasa|i liga|prva liga|botola|premiership|nwsl|a league|k league|j league|fc|afc|liga)\b/.test(hay)) return "Football";
 
-  return "Other";
+  const section = normalize(ref.category || "");
+  for (const [re, type] of SECTION_TYPES) if (re.test(section)) return type;
+  // A category this function already assigned stays put when a snapshot is laid out again.
+  return EVENT_TYPES.has(ref.category) ? ref.category : "Other";
 }
 
 function staticCountry(channel) {

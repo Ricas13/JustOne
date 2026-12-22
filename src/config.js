@@ -95,6 +95,10 @@ export const config = {
     enabled: boolEnv("PROVIDER_EVENTS_ENABLED", true),
     groups: String(process.env.PROVIDER_EVENT_GROUPS || "\\bppv\\b|live\\s*events?|\\bevents?\\b|\\bevento\\b|\\bdazn\\b"),
     timezone: String(process.env.PROVIDER_EVENT_TIMEZONE || "UTC"),
+    // Some provider sections write local clocks. "regex=Zone" pairs separated by ";", tested
+    // against the group title; the first match wins and anything else uses PROVIDER_EVENT_TIMEZONE.
+    groupTimezones: String(process.env.PROVIDER_EVENT_GROUP_TIMEZONES
+      ?? "\\bcanada\\b=America/New_York;\\bmax ppv\\b=America/New_York;\\bfrance dazn\\b=Europe/Paris;\\b(?:uk|uefa)\\b=Europe/London"),
     // Short window: an event channel with nothing airing should not sit on the Jellyfin home screen.
     leadMinutes: intEnv("PROVIDER_EVENT_LEAD_MINUTES", 60),
     tailMinutes: intEnv("PROVIDER_EVENT_TAIL_MINUTES", 15),
