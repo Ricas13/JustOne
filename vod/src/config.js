@@ -34,8 +34,9 @@ export const DEFAULT_SETTINGS = Object.freeze({
   targetMovies: 500,
   targetSeries: 50,
   languages: "", // empty: all
-  livePeak: 2, // connections Live TV usually needs at its busiest
-  spare: 2, // kept free on top of that, for channel changes
+  // Optional limits for films. At 0, Live TV and films share every connection, first come first served.
+  livePeak: 0, // connections Live TV usually needs at its busiest
+  spare: 0, // kept free on top of that, for channel changes
   connected: false, // set by Connect; new lists are then connected automatically
 });
 

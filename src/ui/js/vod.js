@@ -20,7 +20,7 @@ export default {
       ${s.error ? `<div class="callout bad">Building: ${esc(s.error)}</div>` : ""}
       ${p.error ? `<div class="callout bad">Playback: ${esc(p.error)}</div>` : ""}
       ${s.lastPublish?.blocked ? `<div class="callout warn">${num(s.lastPublish.blocked)} files would be removed because their titles left your lists. That is a lot at once, so nothing was removed. <button class="btn" data-do="removal">Remove them</button></div>` : ""}
-      ${tooFew ? `<div class="callout warn">Your ${num(p.total)} connections are all kept for Live TV (${num(set.livePeak)} at its busiest and ${num(set.spare)} spare), so no film can start. Add lists, or lower these numbers for a test.</div>` : ""}
+      ${tooFew ? `<div class="callout warn">Your ${num(p.total)} connections are all kept for Live TV (${num(set.livePeak)} at its busiest and ${num(set.spare)} spare), so no film can start. Add lists, or lower these numbers in Settings.</div>` : ""}
       <div class="grid g-kpi">
         ${kpi("Films in the library", num(s.published.movies), `aim ${num(set.targetMovies)} of ${num(s.index.movies)}`)}
         ${kpi("Series in the library", num(s.published.series), `aim ${num(set.targetSeries)} of ${num(s.index.series)}`)}
@@ -71,8 +71,8 @@ export default {
             { name: "targetMovies", label: "Films wanted", type: "number", min: 0, value: set.targetMovies, required: true },
             { name: "targetSeries", label: "Series wanted", type: "number", min: 0, value: set.targetSeries, required: true },
             { name: "languages", label: "Languages", value: set.languages, wide: true, hint: `Empty means all. Most common: ${s.languages.slice(0, 12).map((x) => x.lang).join(", ") || "none read yet"}` },
-            { name: "livePeak", label: "Connections kept for Live TV", type: "number", min: 0, value: set.livePeak, required: true, hint: "How many it uses at its busiest" },
-            { name: "spare", label: "Extra connections kept free", type: "number", min: 0, value: set.spare, required: true, hint: "2 is safe. Less can make channel changes fail" },
+            { name: "livePeak", label: "Connections kept for Live TV", type: "number", min: 0, value: set.livePeak, required: true, hint: "0 shares everything, first come first served" },
+            { name: "spare", label: "Extra connections kept free", type: "number", min: 0, value: set.spare, required: true, hint: "Optional. 2 makes failed channel changes less likely" },
           ],
           submit: (v) => call("/settings", "PUT", { ...v, targetMovies: Number(v.targetMovies), targetSeries: Number(v.targetSeries), livePeak: Number(v.livePeak), spare: Number(v.spare) }),
         });
