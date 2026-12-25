@@ -16,7 +16,7 @@ Equal lists count as one catalogue. Each extra list only adds connections, and l
 
 ## Before you start
 
-- **Connections.** Films may use `all connections − Live TV at its busiest − spare`. The defaults keep 2 for Live TV and 2 spare, so with 3 connections **no film can start**. For a test at a quiet moment, set them to 1 and 0. Channel changes can then fail while a film plays. With 6 connections the defaults allow 2 films.
+- **Connections.** Live TV, films and series share every connection of every list, first come first served. You set the number per list in **Provider Playlists**. When all are in use, the next person gets an error, and a channel change can fail if someone else takes the connection first. If that happens too often, add lists, or keep some connections for Live TV in **Settings**: films may then use `all connections − kept for Live TV − extra kept free`.
 - **Dispatcharr** 0.34.1 or 0.35.0. Other versions are untested. Make a Dispatcharr backup first.
 - **Network.** JustOne, Dispatcharr and the media server must all be on the Docker network `media_net`.
 
