@@ -1,0 +1,12 @@
+{
+  "name": "justone-vod",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Films and TV library built from the JustOne lists, played through Dispatcharr.",
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/index.js",
+    "test": "node --disable-warning=ExperimentalWarning --test"
+  },
+  "engines": { "node": ">=22.13" }
+}

@@ -4,3 +4,6 @@ data/*.json
 data/*.xml
 !data/.gitkeep
 .DS_Store
+vod-data/
+vod-library/
+__pycache__/

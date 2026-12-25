@@ -6,8 +6,8 @@
   "description": "Internal catalogue builder and stream proxy.",
   "scripts": {
     "start": "node src/index.js",
-    "test": "node --test",
-    "check": "for f in src/*.js; do node --check \"$f\" || exit 1; done && node --test"
+    "test": "node --disable-warning=ExperimentalWarning --test",
+    "check": "for f in src/*.js src/ui/js/*.js vod/src/*.js; do node --check \"$f\" || exit 1; done && node --disable-warning=ExperimentalWarning --test"
   },
   "engines": {
     "node": ">=20"
