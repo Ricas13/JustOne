@@ -11,6 +11,7 @@ It runs as one container, keeps its state in `/data`, and is not meant to be exp
 - Publishes the result as a playlist plus guide data for internal consumers.
 - Proxies streams internally, with ordered failover between sources.
 - Provides an authenticated admin interface for sources, diagnostics and settings.
+- Optionally builds an on-demand library in a second container, off by default: see `docs/films-and-tv.md`.
 
 ## Quick start
 
@@ -40,7 +41,7 @@ npm test      # run the test suite
 npm run check # syntax check + tests
 ```
 
-Node.js 20 or newer is required.
+Node.js 20 or newer is required, and 22.13 or newer for the tests under `vod/`.
 
 ## Notes
 

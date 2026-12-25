@@ -12,6 +12,7 @@ import { createAccountManager, normaliseWarningDays } from "./xtream-account.js"
 import { adminAsset } from "./ui.js";
 import { duplicateSourceByUrl, normaliseSourceInput, parseBulkPlaylistText } from "./sources.js";
 import { json, readJsonBody, text } from "./util.js";
+import { connectVod, forwardToVod, vodKeyAllowed, vodProviders } from "./vod.js";
 
 export const streamManager = new StreamManager({
   loadSnapshot,
@@ -208,6 +209,7 @@ export function createAdminServer() {
           refresh: refreshManager.status(),
           dispatcharrAutoSync: dispatcharrAutoSyncManager.status(),
           streamProxy: { enabled: config.streamProxy.enabled, masterEnabled: config.streamProxy.enabled && config.streamProxy.masterEnabled },
+          vod: { enabled: Boolean(config.vod.key) },
         });
       }
       if (req.method === "GET" && (path === "/admin" || path.startsWith("/admin/"))) {
@@ -221,6 +223,12 @@ export function createAdminServer() {
       }
 
       if (path.startsWith("/api/") && !adminAllowed(req)) return json(res, 401, { error: "admin authentication required" });
+      if (path.startsWith("/api/vod/") && config.vod.key) {
+        const input = ["GET", "HEAD"].includes(req.method) ? null : await readJsonBody(req);
+        if (req.method === "POST" && path === "/api/vod/connect") return json(res, 200, await connectVod(input));
+        const answer = await forwardToVod(req.method, `${path.slice("/api/vod".length)}${url.search}`, input);
+        return json(res, answer.status, answer.body);
+      }
       if (req.method === "GET" && path === "/api/state") return json(res, 200, await loadState());
       if (req.method === "GET" && path === "/api/catalog") return json(res, 200, await loadSnapshot());
       if (req.method === "GET" && path === "/api/streams") {
@@ -402,6 +410,11 @@ export function createInternalServer() {
     try {
       const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
       const path = url.pathname;
+      // Contains provider logins, so it has its own key, sent only as a header.
+      if (path === "/internal/vod/providers") {
+        if (!vodKeyAllowed(req.headers["x-vod-key"])) return json(res, config.vod.key ? 401 : 404, { error: "not available" });
+        return json(res, 200, vodProviders(await loadState()));
+      }
       const proxyProtected = path === "/m3u/proxy.m3u"
         || path.startsWith("/stream/")
         || (path === "/m3u/master.m3u" && config.streamProxy.enabled && config.streamProxy.masterEnabled);

@@ -124,6 +124,12 @@ export const config = {
   guideCategories: {
     enabled: boolEnv("GUIDE_CATEGORIES_ENABLED", true),
   },
+  // Films and TV: a separate service (see vod/). Everything about it is off while VOD_KEY is empty.
+  vod: {
+    key: String(process.env.VOD_KEY || ""),
+    url: cleanUrl(process.env.VOD_URL, "http://justone-vod:8100"),
+  },
+
   dispatcharr: {
     url: cleanUrl(process.env.DISPATCHARR_URL),
     apiKey: String(process.env.DISPATCHARR_API_KEY || ""),

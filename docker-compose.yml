@@ -30,6 +30,34 @@ services:
       - "traefik.http.middlewares.justone-admin-root.redirectregex.permanent=false"
       - "traefik.http.services.justone-admin.loadbalancer.server.port=${PORT:-8090}"
 
+  # Films and TV, optional. Starts only with: docker compose --profile vod up -d --build
+  justone-vod:
+    profiles: ["vod"]
+    build: ./vod
+    container_name: justone-vod
+    restart: unless-stopped
+    environment:
+      VOD_KEY: ${VOD_KEY:-}
+      VOD_DATA_DIR: /data
+      VOD_LIBRARY_DIR: /library
+      VOD_PUBLIC_URL: ${VOD_PUBLIC_URL:-http://justone-vod:8100}
+      VOD_JUSTONE_URL: ${VOD_JUSTONE_URL:-http://justone-catalog:8091}
+      VOD_BRIDGE_URL: ${VOD_BRIDGE_URL:-}
+      VOD_DETAIL_DELAY_MS: ${VOD_DETAIL_DELAY_MS:-1000}
+      VOD_INCLUDE_ADULT: ${VOD_INCLUDE_ADULT:-false}
+      DISPATCHARR_URL: ${DISPATCHARR_URL:-http://dispatcharr:9191}
+      STREAM_USER_AGENT: ${STREAM_USER_AGENT:-VLC/3.0.20 LibVLC/3.0.20}
+      TMDB_API_KEY: ${TMDB_API_KEY:-}
+    # No host port: only containers on media_net can reach it.
+    expose:
+      - "8100"
+    volumes:
+      - ./vod-data:/data
+      # The media server needs this folder too, read-only is enough.
+      - ${VOD_LIBRARY_PATH:-./vod-library}:/library
+    networks:
+      - media_net
+
 networks:
   media_net:
     external: true

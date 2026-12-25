@@ -1,0 +1,15 @@
+{
+  "manifest_version": 2,
+  "name": "JustOne VOD bridge",
+  "version": "1.0.0",
+  "description": "Lets the JustOne films and TV service play through Dispatcharr, using the same connection count as Live TV.",
+  "author": "JustOne",
+  "license": "AGPL-3.0-only",
+  "capabilities": ["proxy_internals", "persistent_service", "network_listener"],
+  "fields": [
+    {"id": "key", "label": "Key", "type": "string", "default": "", "help_text": "Filled in by JustOne. The bridge refuses every request while this is empty."}
+  ],
+  "actions": [
+    {"id": "audit", "label": "Return stuck connections", "description": "Gives back connections held by crashed workers. Runs by itself every 5 seconds."}
+  ]
+}

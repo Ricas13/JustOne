@@ -9,6 +9,7 @@ import settings from "./settings.js";
 
 const VIEWS = [overview, providers, catalogue, epg, dispatcharr, settings];
 let streamsView = null;
+let vodView = null;
 let current = null;
 let mounted = null;
 const actionHandlers = new Map();
@@ -19,7 +20,7 @@ const ctx = {
   onAction(id, fn) { actionHandlers.set(id, fn); },
 };
 
-function allViews() { return streamsView ? [...VIEWS.slice(0, 5), streamsView, VIEWS[5]] : VIEWS; }
+function allViews() { return [...VIEWS.slice(0, 5), vodView, streamsView, VIEWS[5]].filter(Boolean); }
 
 function renderNav() {
   const alerts = accountAlerts(data.providers?.providers, data.settings?.accountWarnings?.amber ?? 30).filter((a) => a.acc.state !== "expiring" || (a.acc.daysRemaining ?? 99) <= (data.settings?.accountWarnings?.orange ?? 7));
@@ -102,6 +103,11 @@ async function boot() {
     // Native stream monitoring only exists in the UI when the proxy is intentionally enabled.
     streamsView = (await import("./streams.js")).default;
     renderNav();
+  }
+  if (data.health?.vod?.enabled && !vodView) {
+    vodView = (await import("./vod.js")).default;
+    renderNav();
+    if (location.hash === "#/vod") await show();
   }
   startPolling();
   // Follow a refresh that was already running before this page loaded.
