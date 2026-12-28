@@ -58,7 +58,7 @@ async function connect(apply) {
 const api = {
   "GET /api/status": async () => ({
     ...(await ask("status")),
-    playback: { ...pool.summary(), error: pool.error, viewers: gateway.viewers(), stats: gateway.stats, lists: (pool.all || []).map((x) => ({ source: x.source, usable: x.usable, reason: x.reason, limit: x.limit })) },
+    playback: { ...pool.summary(), error: pool.error, viewers: gateway.viewers(), stats: gateway.stats, problems: gateway.problems, lists: (pool.all || []).map((x) => ({ source: x.source, usable: x.usable, reason: x.reason, limit: x.limit })) },
   }),
   "GET /api/held": (q) => ask("held", { limit: Number(q.limit) || 100 }),
   "GET /api/titles": (q) => ask("search", { q: q.q || "", limit: Number(q.limit) || 50 }),

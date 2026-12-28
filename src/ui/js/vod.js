@@ -35,7 +35,8 @@ export default {
         <div class="card"><div class="card-head"><div><h2>Dispatcharr</h2><p>Films use the same connections and the same count as Live TV.</p></div>${badge(connected ? "green" : "grey", connected ? `${connected} connected` : "Not connected")}</div>
           <div class="row"><button class="btn ${connected ? "" : "primary"}" data-do="connect">${icon("network")} Connect lists</button></div>
           ${p.lists.filter((x) => !x.usable).map((x) => `<p class="muted">${esc(names.get(x.source) || x.source)}: ${esc(x.reason)}</p>`).join("")}
-          ${p.viewers.map((v) => `<p><strong>${esc(v.title)}</strong> <span class="muted">from ${esc(names.get(v.source) || "—")}${v.paused ? ", paused" : ""}</span></p>`).join("") || `<p class="muted">Nobody is watching a film.</p>`}</div>
+          ${p.viewers.map((v) => `<p><strong>${esc(v.title)}</strong> <span class="muted">from ${esc(names.get(v.source) || "—")}${v.paused ? ", paused" : ""}</span></p>`).join("") || `<p class="muted">Nobody is watching a film.</p>`}
+          ${p.problems?.length ? `<p><strong>Did not play</strong></p>${p.problems.slice(0, 8).map((x) => `<p class="muted">${esc(x.title)}: ${esc(x.reason)}, ${esc(when(x.at))}</p>`).join("")}` : ""}</div>
       </section>
       <div class="table-wrap"><table><thead><tr><th>List</th><th class="r">Films</th><th class="r">Series</th><th>Episodes</th><th>Last read</th></tr></thead><tbody>${
         s.sources.map((x) => `<tr><td><strong>${esc(x.name)}</strong>${x.error ? `<span class="sub">${esc(x.error)}</span>` : ""}</td><td class="r num">${num(x.movies ?? NaN)}</td><td class="r num">${num(x.series ?? NaN)}</td><td>${x.episodes_ok ? "same numbering" : "not used"}</td><td>${esc(when(x.synced_at))}</td></tr>`).join("") || `<tr><td colspan="5" class="empty">No lists read yet.</td></tr>`}</tbody></table></div>

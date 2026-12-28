@@ -6,7 +6,15 @@ import { setTimeout as nap } from "node:timers/promises";
 import { sign } from "./library.js";
 
 const TYPES = { mkv: "video/x-matroska", mp4: "video/mp4", m4v: "video/mp4", avi: "video/x-msvideo", ts: "video/mp2t", mov: "video/quicktime", webm: "video/webm" };
-const DEFAULTS = { seekSettleMs: 300, seekLimitMs: 8000, openTimeoutMs: 20000, idleMs: 60000, pauseMs: 120000, forgetMs: 30000, secondViewerMs: 30000, secondViewerWaitMs: 1000, reopen: 3 };
+const DEFAULTS = { seekSettleMs: 300, seekLimitMs: 8000, openTimeoutMs: 20000, idleMs: 60000, pauseMs: 120000, forgetMs: 30000, secondViewerMs: 30000, secondViewerWaitMs: 1000, reopen: 3, refusedMs: 60000, errorMs: 5000 };
+
+// Dispatcharr answers 500 for every provider error; the provider's own code is only in the text.
+// The text also holds the address and login, so nothing but the number is taken from it.
+async function providerCode(response) {
+  let text = "";
+  try { for await (const part of response) { text += part; if (text.length > 4096) break; } } catch { /* no text, no reason */ }
+  return Number(/\b([45]\d\d) (?:Client|Server) Error\b/.exec(text)?.[1]) || null;
+}
 
 export class Gateway {
   constructor({ db, pool, bridge, dispatcharrUrl, signingKey, onSize = () => {}, log = console.log, timing = {} }) {
@@ -17,6 +25,8 @@ export class Gateway {
     this.sessions = new Map(); // title and client -> viewers
     this.boot = crypto.randomBytes(4).toString("hex");
     this.count = 0;
+    this.refused = new Map(); // list and stream -> why it did not open, and until when not to ask again
+    this.problems = []; // the latest titles that did not play, for the page
     this.stats = { started: 0, full: 0, failed: 0, jumps: 0, otherList: 0, resumed: 0 };
     this.cleaner = setInterval(() => this.forget(), 5000);
     this.cleaner.unref();
@@ -27,6 +37,22 @@ export class Gateway {
       const kept = list.filter((v) => v.serving || v.waiting > 0 || Date.now() - v.seen < this.t.forgetMs);
       if (kept.length) this.sessions.set(key, kept); else this.sessions.delete(key);
     }
+    for (const [key, x] of this.refused) if (x.until <= Date.now()) this.refused.delete(key);
+  }
+  blocked(source, stream) { return this.refused.get(`${source}|${stream.remote_id}`)?.until > Date.now(); }
+
+  // Remembered for a short time only: a refusal can be temporary. Players repeat a failed request many times a second.
+  refuse(v, source, stream, h) {
+    const code = h.provider || h.status;
+    const final = h.wrong || [401, 403, 404, 410].includes(code);
+    v.why = h.wrong ? "the provider sent something that is not this video" : h.provider || code >= 400 ? `the provider answered ${code}` : code ? "unusable answer" : "no answer";
+    v.final = final;
+    this.refused.set(`${source}|${stream.remote_id}`, { why: v.why, final, until: Date.now() + (final ? this.t.refusedMs : this.t.errorMs) });
+  }
+  problem(v) {
+    const { title } = v.item, last = this.problems.find((x) => x.title === title);
+    this.problems = [{ title, reason: v.why, at: Date.now(), times: (last?.times || 0) + 1 }, ...this.problems.filter((x) => x !== last)].slice(0, 20);
+    this.log(`VOD playback: "${title}" did not start: ${v.why}`);
   }
   viewers() {
     return [...this.sessions.values()].flat().filter((v) => v.serving)
@@ -62,8 +88,9 @@ export class Gateway {
         response.on("error", () => {});
         response.once("close", () => { h.done = true; });
         request.setTimeout(0);
-        if (h.status !== 206 && h.status !== 200) { response.resume(); request.setTimeout(3000); }
-        resolve(h);
+        if (h.status === 206 || h.status === 200) return resolve(h);
+        request.setTimeout(3000);
+        return providerCode(response).then((code) => { h.provider = code; resolve(h); });
       });
       request.on("timeout", () => request.destroy());
       request.on("error", () => resolve({ status: 0 }));
@@ -84,6 +111,8 @@ export class Gateway {
   }
 
   good(h, start, size) {
+    // Some providers answer an unknown file with a web page and "200 OK".
+    if (/^\s*(?:text\/|application\/(?:json|xml|xhtml))/i.test(h.headers?.["content-type"] || "")) { h.wrong = true; return false; }
     if (h.status === 206) {
       const m = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(h.headers["content-range"] || "");
       // The bytes must be the ones asked for, and from the same file as before.
@@ -104,19 +133,26 @@ export class Gateway {
     if (!this.pool.mayStart()) { this.stats.full += 1; return null; }
     this.pool.pending += 1;
     try {
-      let tries = 0;
+      let tries = 0, busy = 0, skipped = 0;
+      Object.assign(v, { why: null, final: false });
       for (const stream of v.item.streams) {
         const sources = stream.sources.filter((s) => this.pool.accounts.has(s))
           .sort((a, b) => this.pool.free(b) - this.pool.free(a) || (this.pool.freedAt.get(a) || 0) - (this.pool.freedAt.get(b) || 0));
         for (const source of sources) {
           if (v.gone || tries >= 5) return null;
-          if (v.bad.has(`${source}|${stream.remote_id}`)) continue;
+          if (this.blocked(source, stream)) { skipped += 1; const { why, final } = this.refused.get(`${source}|${stream.remote_id}`); Object.assign(v, { why, final }); continue; }
+          const before = tries;
           const h = await this.take(v, source, stream, start, end, null, () => { tries += 1; });
           if (h) { this.stats.started += 1; return h; }
+          if (tries === before) busy += 1;
         }
       }
-      if (tries) this.stats.failed += 1; else this.stats.full += 1;
-      return tries ? "failed" : null;
+      if (v.gone) return null;
+      if (tries && v.why) { this.stats.failed += 1; this.problem(v); return "failed"; }
+      // Refused a moment ago: say so again, instead of asking the provider again or calling it "full".
+      if (skipped && !busy) return "failed";
+      this.stats.full += 1;
+      return null;
     } finally { this.pool.pending -= 1; }
   }
 
@@ -130,13 +166,16 @@ export class Gateway {
       onTry();
       const h = await this.open(source, v.item, stream, start, end);
       if (this.good(h, start, size)) {
-        Object.assign(v, { source, stream });
+        Object.assign(v, { source, stream, why: null, final: false });
+        this.refused.delete(`${source}|${stream.remote_id}`);
         // Dispatcharr counts it from here on, so the pending mark may go.
         await this.pool.read().catch(() => {});
         return h;
       }
       await this.close(h);
-      if (h.status !== 429 && h.status !== 503) v.bad.add(`${source}|${stream.remote_id}`);
+      // A good answer with another size is only wrong for this viewer, who is in the middle of a different copy.
+      if (size && !h.wrong && [200, 206].includes(h.status)) v.bad.add(`${source}|${stream.remote_id}`);
+      else if (h.status !== 429 && h.status !== 503) this.refuse(v, source, stream, h);
       return null;
     });
   }
@@ -146,6 +185,8 @@ export class Gateway {
   // and meet a provider that still counts it.
   async resume(v, start, end) {
     const until = Date.now() + this.t.seekLimitMs, size = v.stream.size || v.size;
+    let refusals = 0;
+    Object.assign(v, { why: null, final: false });
     this.stats.jumps += 1;
     for (let first = true; Date.now() < until && !v.gone; first = false) {
       const account = this.pool.accounts.get(v.source);
@@ -157,13 +198,15 @@ export class Gateway {
         const h = await this.open(v.source, v.item, v.stream, start, end);
         if (this.good(h, start, size)) return h;
         await this.close(h);
+        // Right after closing, a provider may still count the old connection. More than a few times is a real refusal.
+        if ((h.provider || h.wrong) && (refusals += 1) >= 4) { this.refuse(v, v.source, v.stream, h); this.problem(v); return null; }
         await nap(300);
         continue;
       }
       // A channel took the list. The same file on another list may continue, if one is free.
       if (!first || !account) {
         for (const source of v.stream.sources) {
-          if (source === v.source || v.bad.has(`${source}|${v.stream.remote_id}`) || !this.pool.accounts.has(source)) continue;
+          if (source === v.source || v.bad.has(`${source}|${v.stream.remote_id}`) || this.blocked(source, v.stream) || !this.pool.accounts.has(source)) continue;
           const h = await this.take(v, source, v.stream, start, end, size);
           if (h) { this.stats.otherList += 1; return h; }
         }
@@ -228,7 +271,7 @@ export class Gateway {
         await this.close(v.current);
         if (stale()) return null;
         v.gone = v.clientClosed = false;
-        const opened = v.stream ? await this.resume(v, start, end) : await this.start(v, start, end);
+        const opened = v.stream ? await this.resume(v, start, end) || (v.why ? "failed" : null) : await this.start(v, start, end);
         v.current = opened && opened !== "failed" ? opened : null;
         if (v.current && stale()) { await this.close(v.current); return null; }
         return opened || "full";
@@ -239,7 +282,7 @@ export class Gateway {
     } finally { v.waiting -= 1; }
     if (h === null) return res.destroy();
     if (h === "full") return this.answer(res, 503, { "retry-after": "5" });
-    if (h === "failed") return this.answer(res, 502);
+    if (h === "failed") return this.answer(res, v.final ? 404 : 502);
     if (h.size && v.size !== h.size) { v.size = h.size; if (v.stream.size !== h.size) this.onSize({ playableId: id, entryId: v.stream.entry_id, remoteId: v.stream.remote_id, size: h.size }); }
     const last = h.last ?? null;
     const headers = { "content-type": h.headers["content-type"] || type, "accept-ranges": "bytes", "cache-control": "no-store" };
