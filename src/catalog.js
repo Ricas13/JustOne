@@ -646,7 +646,7 @@ function mappingKey(source, row, ref) {
   return `${source.id}|${row.url}|${ref.id}`;
 }
 
-function resolveWithEpg({ candidates, guideDocs, matcher, allowedCountries, existingRows }) {
+export function resolveWithEpg({ candidates, guideDocs, matcher, allowedCountries, existingRows, eventRefs }) {
   if (!matcher || !guideDocs.length || !candidates.length) {
     return { rows: [], refIds: new Set(), newlyMatchedRows: 0, mappingsBySource: new Map(), events: 0, statics: 0 };
   }
@@ -696,6 +696,8 @@ function resolveWithEpg({ candidates, guideDocs, matcher, allowedCountries, exis
       }
 
       for (const programme of hints.programmes) {
+        // Comparing names is slow, and only an event at this time can match below.
+        if (!eventRefs.some((ref) => eventTimeCompatible(ref, programme))) continue;
         const names = [programme.title, programme.subTitle, `${programme.title || ""} ${programme.subTitle || ""}`.trim()]
           .filter(Boolean);
         for (const name of names) {
@@ -984,6 +986,7 @@ export async function refreshCatalog({ onProgress, sourceMode = "auto" } = {}) {
     matcher,
     allowedCountries,
     existingRows: sourceRows,
+    eventRefs: dlhdReference?.events || [],
   });
   if (assisted.rows.length) {
     sourceRows.push(...assisted.rows);

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRefreshManager } from "../src/refresh-manager.js";
+import { runScanInThread } from "../src/scan.js";
 
 test("refresh manager starts asynchronously, passes source mode and prevents overlaps", async () => {
   let release;
@@ -96,4 +97,21 @@ test("refresh completion listeners do not run after failed refreshes", async () 
 
   assert.equal(fired, false);
   assert.equal(manager.status().phase, "failed");
+});
+
+test("a scan runs in its own thread, and a thread that dies counts as a failed scan", async () => {
+  const thread = (code) => new URL(`data:text/javascript,${encodeURIComponent(`import { parentPort, workerData } from "node:worker_threads"; ${code}`)}`);
+  const progress = [];
+  // Busy for 400 ms: this thread has to keep answering meanwhile.
+  const busy = thread("parentPort.postMessage({ progress: { rows: 5 } }); const end = Date.now() + 400; while (Date.now() < end); parentPort.postMessage({ result: { sourceMode: workerData.sourceMode, channels: [] } });");
+  let ticks = 0;
+  const timer = setInterval(() => { ticks += 1; }, 20);
+  const result = await runScanInThread({ id: "x", sourceMode: "cache", onProgress: (x) => progress.push(x) }, busy);
+  clearInterval(timer);
+  assert.equal(result.sourceMode, "cache");
+  assert.deepEqual(progress, [{ rows: 5 }]);
+  assert.ok(ticks > 8, `only ${ticks} ticks`);
+  await assert.rejects(runScanInThread({ id: "x" }, thread('parentPort.postMessage({ error: "no list" });')), /no list/);
+  await assert.rejects(runScanInThread({ id: "x" }, thread("process.exit(3);")), /stopped unexpectedly \(3\)/);
+  await assert.rejects(runScanInThread({ id: "x" }, thread('throw new Error("boom");')), /boom/);
 });

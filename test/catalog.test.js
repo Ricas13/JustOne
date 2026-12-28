@@ -91,3 +91,24 @@ test("a country-less channel that resolves to a country and only repeats an expl
   ], { sources: [source] }, {});
   assert.deepEqual(out.map((c) => c.name), ["Sport TV 1 Portugal"]);
 });
+
+test("EPG-assisted matching compares only programmes that are on during an event", async () => {
+  const { resolveWithEpg } = await import("../src/catalog.js");
+  const hour = 3600_000, start = Date.UTC(2026, 11, 28, 20);
+  const stamp = (ms) => `${new Date(ms).toISOString().replace(/[-:T]/g, "").slice(0, 14)} +0000`;
+  const event = { id: "e", kind: "event", start, end: start + 2 * hour };
+  const programmes = Array.from({ length: 72 }, (_, i) => `<programme start="${stamp(start + (i - 24) * hour)}" stop="${stamp(start + (i - 23) * hour)}" channel="x"><title>${i === 24 ? "A v B" : `Show ${i}`}</title></programme>`);
+  const compared = [];
+  const matcher = { match: (row) => { compared.push(row.name); return row.name === "A v B" ? [event] : []; } };
+  const run = (eventRefs) => resolveWithEpg({
+    candidates: [{ source: { id: "s", url: "http://p.example/x" }, row: { name: "Sport 1", url: "u", tvgId: "x" } }],
+    guideDocs: [{ url: "http://g.example/x", parsed: { channels: new Map(), programmes: new Map([["x", programmes]]) } }],
+    matcher, allowedCountries: new Set(), existingRows: [], eventRefs,
+  });
+  const result = run([event]);
+  assert.equal(result.events, 1);
+  assert.ok(compared.length < 30, `${compared.length} names compared`);
+  compared.length = 0;
+  assert.equal(run([]).events, 0);
+  assert.equal(compared.length, 0);
+});
