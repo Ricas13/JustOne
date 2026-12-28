@@ -41,11 +41,16 @@ export class Gateway {
   }
   blocked(source, stream) { return this.refused.get(`${source}|${stream.remote_id}`)?.until > Date.now(); }
 
+  reason(h) {
+    const code = h.provider || h.status;
+    return h.wrong ? "the provider sent something that is not this video" : h.provider || code >= 400 ? `the provider answered ${code}` : code ? "unusable answer" : "no answer";
+  }
+
   // Remembered for a short time only: a refusal can be temporary. Players repeat a failed request many times a second.
   refuse(v, source, stream, h) {
     const code = h.provider || h.status;
     const final = h.wrong || [401, 403, 404, 410].includes(code);
-    v.why = h.wrong ? "the provider sent something that is not this video" : h.provider || code >= 400 ? `the provider answered ${code}` : code ? "unusable answer" : "no answer";
+    v.why = this.reason(h);
     v.final = final;
     this.refused.set(`${source}|${stream.remote_id}`, { why: v.why, final, until: Date.now() + (final ? this.t.refusedMs : this.t.errorMs) });
   }
@@ -111,8 +116,8 @@ export class Gateway {
   }
 
   good(h, start, size) {
-    // Some providers answer an unknown file with a web page and "200 OK".
-    if (/^\s*(?:text\/|application\/(?:json|xml|xhtml))/i.test(h.headers?.["content-type"] || "")) { h.wrong = true; return false; }
+    // Some providers answer an unknown file with a web page and "200 OK". Errors are always text and keep their own meaning.
+    if ([200, 206].includes(h.status) && /^\s*(?:text\/|application\/(?:json|xml|xhtml))/i.test(h.headers?.["content-type"] || "")) { h.wrong = true; return false; }
     if (h.status === 206) {
       const m = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(h.headers["content-range"] || "");
       // The bytes must be the ones asked for, and from the same file as before.
@@ -185,7 +190,7 @@ export class Gateway {
   // and meet a provider that still counts it.
   async resume(v, start, end) {
     const until = Date.now() + this.t.seekLimitMs, size = v.stream.size || v.size;
-    let refusals = 0;
+    let refused = null;
     Object.assign(v, { why: null, final: false });
     this.stats.jumps += 1;
     for (let first = true; Date.now() < until && !v.gone; first = false) {
@@ -198,8 +203,8 @@ export class Gateway {
         const h = await this.open(v.source, v.item, v.stream, start, end);
         if (this.good(h, start, size)) return h;
         await this.close(h);
-        // Right after closing, a provider may still count the old connection. More than a few times is a real refusal.
-        if ((h.provider || h.wrong) && (refusals += 1) >= 4) { this.refuse(v, v.source, v.stream, h); this.problem(v); return null; }
+        // Right after closing, a provider may still count the old connection, so keep trying until the time is up.
+        refused = h.provider || h.wrong ? h : null;
         await nap(300);
         continue;
       }
@@ -213,6 +218,7 @@ export class Gateway {
       }
       await nap(100);
     }
+    if (refused && !v.gone) { v.why = this.reason(refused); this.problem(v); }
     return null;
   }
 

@@ -1,3 +1,4 @@
+import { setTimeout as nap } from "node:timers/promises";
 import { Worker } from "node:worker_threads";
 import { Bridge } from "./bridge.js";
 import { DEFAULT_SETTINGS, config } from "./config.js";
@@ -55,9 +56,18 @@ async function connect(apply) {
   return report;
 }
 
+// The catalogue thread can be busy with a large list for a while. Playback is always reported, next to the last known catalogue status.
+let catalogue = null, asking = null;
+async function catalogueStatus() {
+  asking ||= ask("status").then((x) => { catalogue = x; }).finally(() => { asking = null; });
+  const answered = await Promise.race([asking.then(() => true, (error) => { if (!catalogue) throw error; return false; }), nap(catalogue ? 1500 : 15000, false)]);
+  if (!answered && !catalogue) throw new Error("busy with a large list, try again in a moment");
+  return { ...catalogue, busy: !answered };
+}
+
 const api = {
   "GET /api/status": async () => ({
-    ...(await ask("status")),
+    ...(await catalogueStatus()),
     playback: { ...pool.summary(), error: pool.error, viewers: gateway.viewers(), stats: gateway.stats, problems: gateway.problems, lists: (pool.all || []).map((x) => ({ source: x.source, usable: x.usable, reason: x.reason, limit: x.limit })) },
   }),
   "GET /api/held": (q) => ask("held", { limit: Number(q.limit) || 100 }),
