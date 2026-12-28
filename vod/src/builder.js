@@ -27,6 +27,8 @@ export class Builder {
   settings() { return { ...DEFAULT_SETTINGS, ...getSetting(this.db, "settings", {}) }; }
   saveSettings(input) {
     const next = cleanSettings(input, this.settings());
+    // Switched off: everything that was hidden comes back.
+    if (!next.checking && this.settings().checking && this.db.prepare("DELETE FROM health WHERE state = 'refused'").run().changes) this.unpublished += 1;
     setSetting(this.db, "settings", next);
     return next;
   }
@@ -43,7 +45,7 @@ export class Builder {
     const index = Object.fromEntries(all("SELECT kind, COUNT(*) n, SUM(adult) adult FROM entry WHERE missing_since IS NULL GROUP BY kind").map((x) => [x.kind, x]));
     return {
       settings: this.settings(), activity: this.activity, error: this.lastError, tmdb: Boolean(this.tmdb),
-      titles: { ...this.titles },
+      titles: { ...this.titles }, health: this.health(),
       published: { movies: files.movie?.titles || 0, series: files.series?.titles || 0, episodes: files.series?.files || 0 },
       index: { movies: index.movie?.n || 0, series: index.series?.n || 0, adult: (index.movie?.adult || 0) + (index.series?.adult || 0) },
       held: all("SELECT reason, COUNT(*) n FROM entry WHERE state NOT IN ('new', 'ok') GROUP BY reason ORDER BY n DESC"),
@@ -238,6 +240,7 @@ export class Builder {
 
   reset(entryId) {
     this.db.prepare("DELETE FROM stream WHERE entry_id = ?").run(entryId);
+    this.db.prepare("DELETE FROM health WHERE entry_id = ?").run(entryId);
     this.db.prepare("UPDATE entry SET state = 'new', reason = NULL, title_id = NULL, checked = NULL, checked_at = NULL, pick = 1 WHERE id = ?").run(entryId);
   }
 
@@ -375,6 +378,74 @@ export class Builder {
     });
   }
 
+  // ---- which titles the provider really sends ------------------------------
+  // Due again first, then titles never asked for: the chosen languages, plus a few from anywhere to compare with.
+  toCheck({ sources = [], limit = 25 } = {}) {
+    const now = this.now(), settings = this.settings(), usable = new Set(sources), picked = new Map();
+    const columns = "e.id, e.kind, e.catalogue_id, e.remote_id, e.title_id", valid = "e.state = 'ok' AND e.missing_since IS NULL";
+    const add = (rows) => { for (const x of rows) if (picked.size < limit) picked.set(x.id, x); };
+    const all = (sql, ...args) => this.db.prepare(sql).all(...args);
+    const fresh = (kind, langs, n) => all(`SELECT ${columns} FROM entry e WHERE e.kind = ? AND ${valid} ${langs.length ? `AND e.lang IN (${langs.map(() => "?").join(",")})` : ""}
+      AND NOT EXISTS (SELECT 1 FROM health h WHERE h.entry_id = e.id) LIMIT ?`, kind, ...langs, n);
+    const from = Math.floor(Math.random() * ((this.db.prepare("SELECT MAX(id) n FROM entry").get().n || 0) + 1));
+    const mixed = all(`SELECT ${columns} FROM entry e WHERE e.id >= ? AND ${valid} AND NOT EXISTS (SELECT 1 FROM health h WHERE h.entry_id = e.id AND h.state = 'refused') ORDER BY e.id LIMIT 5`, from);
+    const main = limit - mixed.length, langs = settings.checkFirst ? settings.checkFirst.split(",") : [];
+    const due = all(`SELECT ${columns} FROM health h JOIN entry e ON e.id = h.entry_id WHERE h.next_at <= ? AND ${valid} ORDER BY h.next_at LIMIT ?`, now, main);
+    const rows = [...due];
+    for (const [kind, only] of [...(langs.length ? [["movie", langs], ["series", langs]] : []), ["movie", []], ["series", []]]) if (rows.length < main) rows.push(...fresh(kind, only, main - rows.length));
+    if (!rows.length) return [];
+    add(rows);
+    add(mixed);
+    const lists = this.db.prepare(`SELECT s.id FROM source s WHERE s.catalogue_id = ? AND s.enabled = 1 AND (? = 'movie' OR s.episodes_ok = 1)
+      AND NOT EXISTS (SELECT 1 FROM absent a WHERE a.source_id = s.id AND a.kind = ? AND a.remote_id = ?) ORDER BY s.ord`);
+    const streams = this.db.prepare("SELECT remote_id id, ext FROM stream WHERE entry_id = ? ORDER BY playable_id");
+    const out = [];
+    for (const x of picked.values()) {
+      const found = streams.all(x.id), on = lists.all(x.catalogue_id, x.kind, x.kind, x.remote_id).map((s) => s.id).filter((id) => usable.has(id));
+      // Nothing to ask for now: look again in a day.
+      if (!found.length || !on.length) { this.mark(x.id, "unknown", now + DAY); continue; }
+      // One good episode is enough for a series. Only when three of them are refused does the series count as refused.
+      const some = [...new Set([0, found.length >> 1, found.length - 1])].map((i) => ({ ...found[i] }));
+      out.push({ entryId: x.id, titleId: x.title_id, kind: x.kind, sources: on, streams: some });
+    }
+    return out;
+  }
+
+  // An unclear answer changes nothing that is already known, only when to ask again.
+  mark(entryId, state, next) {
+    this.db.prepare(`INSERT INTO health (entry_id, state, checked_at, next_at) VALUES (?, ?, ?, ?)
+      ON CONFLICT (entry_id) DO UPDATE SET next_at = excluded.next_at`).run(entryId, state, this.now(), next);
+  }
+
+  checked({ results = [] }) {
+    const now = this.now();
+    transaction(this.db, () => {
+      for (const { entryId, titleId, result } of results) {
+        // The number may belong to another title by now.
+        if (!this.db.prepare("SELECT 1 FROM entry WHERE id = ? AND title_id = ? AND state = 'ok'").get(entryId, titleId)) continue;
+        if (result === "unknown") { this.mark(entryId, "unknown", now + 6 * HOUR); continue; }
+        const old = this.db.prepare("SELECT refused_since since, hidden FROM health WHERE entry_id = ?").get(entryId);
+        const since = result === "refused" ? old?.since ?? now : null;
+        // Hidden only when it is still refused most of a day later.
+        const hidden = since !== null && (old?.hidden || now - since >= 20 * HOUR) ? 1 : 0;
+        const next = result === "ok" ? now + (30 + (entryId % 10)) * DAY : hidden ? now + 7 * DAY : since + 20 * HOUR;
+        this.db.prepare("INSERT OR REPLACE INTO health VALUES (?, ?, ?, ?, ?, ?)").run(entryId, result, since, hidden, now, next);
+        if (hidden !== (old?.hidden || 0)) this.visibilityChanged = true;
+      }
+    });
+    return { saved: results.length };
+  }
+
+  // Somebody pressed play and it was refused: check that title next.
+  suspect({ entryIds = [] }) {
+    for (const id of entryIds) this.mark(id, "unknown", 0);
+  }
+
+  health() {
+    const n = this.db.prepare(`SELECT COUNT(*) FILTER (WHERE state <> 'unknown') checked, COUNT(*) FILTER (WHERE state = 'refused' AND hidden = 0) once, COUNT(*) FILTER (WHERE hidden = 1) hidden FROM health`).get();
+    return { ...n, total: this.db.prepare("SELECT COUNT(*) n FROM entry WHERE state = 'ok' AND missing_since IS NULL").get().n };
+  }
+
   // ---- publishing ----------------------------------------------------------
   async publish(options) {
     const activity = this.activity;
@@ -382,6 +453,7 @@ export class Builder {
     const result = await this.library.publish(options);
     setSetting(this.db, "last_publish", { at: this.now(), ...result });
     this.unpublished = 0;
+    this.visibilityChanged = false;
     this.activity = activity;
     return result;
   }
@@ -390,6 +462,7 @@ export class Builder {
   async run({ wait }) {
     let sourcesAt = 0, publishedAt = 0, needSync = false;
     this.unpublished = 0;
+    this.visibilityChanged = true; // a restart may have come between hiding a title and removing its file
     for (;;) {
       let delay = 30_000;
       try {
@@ -397,6 +470,7 @@ export class Builder {
         const settings = this.settings();
         const due = this.syncRequested || needSync || this.now() > getSetting(this.db, "next_sync", 0);
         if (this.removalAllowed) { this.removalAllowed = false; await this.publish({ allowRemoval: true }); }
+        if (this.hidingAllowed) { this.hidingAllowed = false; await this.publish({ allowHiding: true }); }
         if (!settings.running) this.activity = "stopped";
         else if (this.pauseUntil > this.now()) this.activity = "waiting before the next try";
         else if (due && this.logins.size) {
@@ -406,7 +480,7 @@ export class Builder {
           delay = 0;
         } else if (await this.step(settings)) { this.unpublished += 1; delay = this.options.detailDelayMs; }
         else this.activity = "up to date";
-        if (this.unpublished && (this.unpublished >= 300 || delay === 30_000 || this.now() - publishedAt > 5 * 60_000)) { await this.publish(); publishedAt = this.now(); }
+        if (this.unpublished && (this.unpublished >= 300 || delay === 30_000 || this.now() - publishedAt > 5 * 60_000) || (settings.running && this.visibilityChanged && this.now() - publishedAt > HOUR)) { await this.publish(); publishedAt = this.now(); }
       } catch (error) {
         this.lastError = error.message;
         this.activity = "waiting after an error";

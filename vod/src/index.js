@@ -1,6 +1,7 @@
 import { setTimeout as nap } from "node:timers/promises";
 import { Worker } from "node:worker_threads";
 import { Bridge } from "./bridge.js";
+import { Checker } from "./checker.js";
 import { DEFAULT_SETTINGS, config } from "./config.js";
 import { getSetting, openReader } from "./db.js";
 import { Gateway } from "./gateway.js";
@@ -41,7 +42,15 @@ const db = openReader(config.dataDir);
 const settings = () => ({ ...DEFAULT_SETTINGS, ...getSetting(db, "settings", {}) });
 const bridge = new Bridge({ url: config.bridgeUrl, key: config.key });
 const pool = new Pool({ bridge, settings });
-const gateway = new Gateway({ db, pool, bridge, dispatcharrUrl: config.dispatcharrUrl, signingKey: secret, onSize: (args) => worker.postMessage({ method: "size", args }) });
+const gateway = new Gateway({ db, pool, bridge, dispatcharrUrl: config.dispatcharrUrl, signingKey: secret, onSize: (args) => worker.postMessage({ method: "size", args }), onRefused: (args) => worker.postMessage({ method: "suspect", args }) });
+
+// Asks the provider which titles it really sends, only while no channel and no film is playing.
+const checker = new Checker({
+  ask, userAgent: config.userAgent, delayMs: config.checkDelayMs,
+  enabled: () => settings().running && settings().checking,
+  idle: () => { const s = pool.summary(); return !pool.error && Date.now() - pool.readAt < 10_000 && s.live + s.films + s.pending === 0 && !gateway.sessions.size; },
+  logins: async () => new Map((await loadProviders(config)).filter((x) => x.enabled && x.login && pool.accounts.has(x.id)).map((x) => [x.id, x.login])),
+});
 
 // One film account per list in Dispatcharr, joined with its Live TV account.
 let lastLists = "";
@@ -68,6 +77,7 @@ async function catalogueStatus() {
 const api = {
   "GET /api/status": async () => ({
     ...(await catalogueStatus()),
+    checker: checker.activity,
     playback: { ...pool.summary(), error: pool.error, viewers: gateway.viewers(), stats: gateway.stats, problems: gateway.problems, lists: (pool.all || []).map((x) => ({ source: x.source, usable: x.usable, reason: x.reason, limit: x.limit })) },
   }),
   "GET /api/held": (q) => ask("held", { limit: Number(q.limit) || 100 }),
@@ -76,6 +86,7 @@ const api = {
   "POST /api/sync": () => ask("sync"),
   "POST /api/recheck": () => ask("recheck"),
   "POST /api/allow-removal": () => ask("allowRemoval"),
+  "POST /api/allow-hiding": () => ask("allowHiding"),
   "POST /api/connect": (input) => connect(input.apply === true),
 };
 
@@ -102,6 +113,7 @@ async function watch() {
   }
 }
 watch();
+checker.run();
 
 const server = createServer({ key: config.key, gateway, api });
 server.listen(config.port, () => console.log(`JustOne films and TV listening on port ${config.port}`));
@@ -109,7 +121,7 @@ server.listen(config.port, () => console.log(`JustOne films and TV listening on 
 for (const signal of ["SIGTERM", "SIGINT"]) {
   process.on(signal, async () => {
     if (stopped) return;
-    stopped = true;
+    stopped = checker.stopped = true;
     server.close();
     // Close the connections first, so Dispatcharr gets its slots back.
     await gateway.shutdown();

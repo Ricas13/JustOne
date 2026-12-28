@@ -25,6 +25,11 @@ CREATE INDEX IF NOT EXISTS entry_held ON entry(state) WHERE state NOT IN ('new',
 CREATE TABLE IF NOT EXISTS absent (              -- in the shared catalogue, but not on this list
   source_id TEXT NOT NULL, kind TEXT NOT NULL, remote_id TEXT NOT NULL,
   PRIMARY KEY (source_id, kind, remote_id)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS health (              -- does the provider really send it
+  entry_id INTEGER PRIMARY KEY REFERENCES entry(id), state TEXT NOT NULL, refused_since INTEGER,
+  hidden INTEGER NOT NULL DEFAULT 0, checked_at INTEGER NOT NULL, next_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS health_next ON health(next_at);
+CREATE INDEX IF NOT EXISTS health_state ON health(state, hidden);
 CREATE TABLE IF NOT EXISTS title (
   id TEXT PRIMARY KEY, kind TEXT NOT NULL, lang TEXT NOT NULL, key TEXT NOT NULL,
   tmdb_id INTEGER, name TEXT NOT NULL, year INTEGER, folder TEXT NOT NULL, basis TEXT NOT NULL,
