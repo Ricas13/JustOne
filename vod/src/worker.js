@@ -30,6 +30,10 @@ const methods = {
   recheck: () => { const reset = builder.recheck(); wake(); return { reset }; },
   // Only between two steps of the main loop: the writer must not run twice at the same time.
   allowRemoval: () => { builder.removalAllowed = true; wake(); return { started: true }; },
+  allowHiding: () => { builder.hidingAllowed = true; wake(); return { started: true }; },
+  toCheck: (args) => builder.toCheck(args),
+  checked: (args) => builder.checked(args),
+  suspect: (args) => builder.suspect(args),
   size: (args) => builder.setSize(args),
   stop: () => { stopping = true; wake("stop"); },
 };

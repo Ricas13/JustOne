@@ -23,6 +23,7 @@ export const config = {
   userAgent: String(env.STREAM_USER_AGENT || "VLC/3.0.20 LibVLC/3.0.20"),
   syncHours: number("VOD_SYNC_HOURS", 24, 1),
   detailDelayMs: number("VOD_DETAIL_DELAY_MS", 1000, 0),
+  checkDelayMs: number("VOD_CHECK_DELAY_MS", 1000, 200),
   removeAfterDays: number("VOD_REMOVE_AFTER_DAYS", 7, 1),
   maxNewPerDay: number("VOD_MAX_NEW_PER_DAY", 20000, 1),
   includeAdult: /^(1|true|yes|on)$/i.test(env.VOD_INCLUDE_ADULT || ""),
@@ -37,6 +38,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   // Optional limits for films. At 0, Live TV and films share every connection, first come first served.
   livePeak: 0, // connections Live TV usually needs at its busiest
   spare: 0, // kept free on top of that, for channel changes
+  checking: true, // ask the provider for each title, and hide the ones it keeps refusing
+  checkFirst: "PT", // languages to check before the others
   connected: false, // set by Connect; new lists are then connected automatically
 });
 
@@ -49,9 +52,10 @@ export function cleanSettings(input, current = DEFAULT_SETTINGS) {
     if (!Number.isInteger(value) || value < 0 || value > max) throw new Error(`${key} must be a whole number from 0 to ${max}`);
     out[key] = value;
   }
-  for (const key of ["running", "connected"]) if (input[key] !== undefined) out[key] = input[key] === true;
-  if (input.languages !== undefined) {
-    out.languages = [...new Set(String(input.languages).toUpperCase().split(/[\s,]+/).filter((x) => /^[A-Z0-9-]{1,12}$/.test(x)))].join(",");
+  for (const key of ["running", "connected", "checking"]) if (input[key] !== undefined) out[key] = input[key] === true;
+  for (const key of ["languages", "checkFirst"]) {
+    if (input[key] === undefined) continue;
+    out[key] = [...new Set(String(input[key]).toUpperCase().split(/[\s,]+/).filter((x) => /^[A-Z0-9-]{1,12}$/.test(x)))].join(",");
   }
   return out;
 }

@@ -69,6 +69,16 @@ A title that leaves your lists keeps its file for 7 days. If more than 10% would
 
 `TMDB_API_KEY` (free) is optional. With it every title is checked against TMDB. Without it the IDs from your lists are used as they are.
 
+## Titles the provider refuses
+
+Providers list titles that they no longer send. JustOne checks for this about once a second, only while nobody is watching anything on any list, and starts with the languages under **Check these languages first** in **Settings**.
+
+- It reads only the first answer. A good title answers with the address of a video server, which is not opened. If a provider sends the video straight away instead, checking stops.
+- A title is hidden from the library when every list refuses it, and still does most of a day later. It is checked again every week and comes back when it plays. Good titles are checked again after about a month.
+- For a series, up to three episodes are tried. It is hidden only when all of them are refused, so single episodes can still fail.
+- Refusals count only while the same list still sends another title. If more than 30% of everything checked is refused, nothing more is hidden until you confirm it on the page.
+- Setting it to **Off** brings all hidden titles back.
+
 ## If something is wrong
 
 | You see | Meaning |
@@ -76,7 +86,7 @@ A title that leaves your lists keeps its file for 7 days. If more than 10% would
 | "installed … but not switched on yet" | Step 3 is not finished |
 | "bridge is not reachable" | The plugin is off, or Dispatcharr is not on `media_net`. Films are refused; Live TV carries on |
 | A film does not start, the player shows an error | Usually every connection is in use. The page shows how many are free |
-| "Did not play … the provider answered 403" or 404 | The provider lists this title but refuses to send it. JustOne tries your other lists first, and asks again after a minute. No setting can fix it |
+| "Did not play … the provider answered 403" or 404 | The provider lists this title but refuses to send it. JustOne tries your other lists first, and asks again after a minute. No setting can fix it. It is checked next, and hidden if this lasts |
 | "Dispatcharr cannot recognise this login" | That list is not used for films. Its Live TV account is left as it was |
 | An app cannot play, but the Jellyfin website can | The app opens the address in the file itself. Set `VOD_PUBLIC_URL` to one that it can reach on your home network, and publish port 8100 there. Never expose it to the internet |
 

@@ -191,3 +191,75 @@ test("repeated provider errors pause the work instead of hammering", async (t) =
   assert.ok(s.builder.pauseUntil > s.clock.now);
   assert.equal(s.builder.titles.movie, 0);
 });
+
+const verdict = (s, result, pick) => {
+  const items = s.db.prepare("SELECT id entryId, title_id titleId, remote_id rid FROM entry WHERE state = 'ok'").all().filter((x) => pick(Number(x.rid)));
+  return s.builder.checked({ results: items.map((x) => ({ ...x, result })) });
+};
+
+test("a title that stays refused is hidden after a second day, and comes back when it plays", async (t) => {
+  const s = setup(t, { a: { movie: many(30) } });
+  await s.all();
+  const path7 = "Films/EN/Film 7 (2001)/Film 7 (2001).strm", before = fs.readFileSync(path.join(s.lib, path7), "utf8");
+  verdict(s, "ok", (n) => n !== 7);
+  verdict(s, "refused", (n) => n === 7);
+  s.clock.now += 3_600_000;
+  verdict(s, "refused", (n) => n === 7);
+  await s.builder.publish();
+  assert.equal(s.files().length, 30);
+  s.clock.now += DAY;
+  assert.ok(s.builder.toCheck({ sources: ["a"] }).some((x) => x.streams[0].id === "7"));
+  verdict(s, "refused", (n) => n === 7);
+  assert.equal((await s.builder.publish()).removed, 1);
+  assert.ok(!s.files().includes(path7));
+  assert.deepEqual({ ...s.builder.status().health }, { checked: 30, once: 0, hidden: 1, total: 30 });
+  verdict(s, "unknown", (n) => n === 7);
+  assert.equal((await s.builder.publish()).added, 0);
+  verdict(s, "ok", (n) => n === 7);
+  await s.builder.publish();
+  assert.equal(fs.readFileSync(path.join(s.lib, path7), "utf8"), before);
+});
+
+test("a refused copy does not hide a film that another copy can play", async (t) => {
+  const s = setup(t, { a: { movie: [...many(30), film(500, "EN - Heat (1995)"), film(501, "4K-EN - Heat (1995)")] } });
+  await s.all();
+  for (let i = 0; i < 2; i += 1) { verdict(s, "refused", (n) => n === 500); s.clock.now += DAY; }
+  assert.equal((await s.builder.publish()).removed, 0);
+  verdict(s, "refused", (n) => n === 501); s.clock.now += DAY; verdict(s, "refused", (n) => n === 501);
+  assert.equal((await s.builder.publish()).removed, 1);
+});
+
+test("nothing is hidden when a large part is refused, unless you say so; switching off brings all back", async (t) => {
+  const s = setup(t, { a: { movie: many(200) } });
+  await s.all();
+  verdict(s, "ok", (n) => n > 80);
+  verdict(s, "refused", (n) => n <= 80);
+  s.clock.now += DAY;
+  verdict(s, "refused", (n) => n <= 80);
+  const out = await s.builder.publish();
+  assert.deepEqual([out.unplayable, out.removed, out.blocked, s.files().length], [80, 0, 0, 200]);
+  await s.builder.publish({ allowHiding: true });
+  assert.equal(s.files().length, 120);
+  assert.equal((await s.builder.publish()).unplayable, undefined);
+  s.builder.saveSettings({ checking: false });
+  await s.builder.publish();
+  assert.equal(s.files().length, 200);
+});
+
+test("chosen languages are checked first, and a number that means another film starts again", async (t) => {
+  const lists = { a: { movie: [...many(60), ...Array.from({ length: 10 }, (_, i) => film(900 + i, `PT - Filme ${i} (2001)`))] } };
+  const s = setup(t, lists);
+  await s.all();
+  const first = s.builder.toCheck({ sources: ["a"] });
+  assert.equal(first.length, 25);
+  assert.equal(first.slice(0, 10).filter((x) => Number(x.streams[0].id) >= 900).length, 10);
+  assert.deepEqual(s.builder.toCheck({ sources: [] }), []);
+  s.db.exec("DELETE FROM health");
+  for (let i = 0; i < 2; i += 1) { verdict(s, "refused", (n) => n === 3); s.clock.now += DAY; }
+  const old = s.db.prepare("SELECT id entryId, title_id titleId FROM entry WHERE remote_id = '3'").get();
+  lists.a.movie = lists.a.movie.map((x) => (x.stream_id === 3 ? film(3, "EN - Other Film (2010)") : x));
+  await s.all();
+  s.builder.checked({ results: [{ ...old, result: "refused" }] });
+  assert.equal(s.db.prepare("SELECT COUNT(*) n FROM health").get().n, 0);
+  assert.ok(s.files().includes("Films/EN/Other Film (2010)/Other Film (2010).strm"));
+});

@@ -17,8 +17,8 @@ async function providerCode(response) {
 }
 
 export class Gateway {
-  constructor({ db, pool, bridge, dispatcharrUrl, signingKey, onSize = () => {}, log = console.log, timing = {} }) {
-    Object.assign(this, { db, pool, bridge, signingKey, onSize, log });
+  constructor({ db, pool, bridge, dispatcharrUrl, signingKey, onSize = () => {}, onRefused = () => {}, log = console.log, timing = {} }) {
+    Object.assign(this, { db, pool, bridge, signingKey, onSize, onRefused, log });
     this.t = { ...DEFAULTS, ...timing };
     this.target = new URL(dispatcharrUrl);
     this.agent = new http.Agent({ keepAlive: false });
@@ -57,6 +57,7 @@ export class Gateway {
   problem(v) {
     const { title } = v.item, last = this.problems.find((x) => x.title === title);
     this.problems = [{ title, reason: v.why, at: Date.now(), times: (last?.times || 0) + 1 }, ...this.problems.filter((x) => x !== last)].slice(0, 20);
+    if (v.final) this.onRefused({ entryIds: v.item.streams.map((x) => x.entry_id) });
     this.log(`VOD playback: "${title}" did not start: ${v.why}`);
   }
   viewers() {
