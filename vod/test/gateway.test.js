@@ -41,7 +41,8 @@ async function setup(t, { lists = 3, livePeak = 0, spare = 0, timing = {}, start
   const dispatcharr = http.createServer((req, res) => {
     const u = new URL(req.url, "http://x"), n = Number(u.searchParams.get("m3u_account_id"));
     d.opens.push(n);
-    if (d.fail[n]) { res.writeHead(d.fail[n]); return res.end(); }
+    if (d.page) { res.writeHead(200, { "content-type": "text/html; charset=UTF-8" }); return res.end("<html>"); }
+    if (d.fail[n]) { res.writeHead(d.fail[n]); return res.end(d.text); }
     if (used(n) >= 1) { d.over += 1; res.writeHead(503); return res.end(); }
     d.films[n] = (d.films[n] || 0) + 1;
     d.peak = Math.max(d.peak, Object.values(d.films).reduce((a, b) => a + b, 0));
@@ -144,7 +145,7 @@ test("a list that fails is skipped", async (t) => {
   assert.ok((await body(await get())).equals(FILE));
   assert.equal(d.opens.at(-1), 1);
   d.fail = { 1: 404, 2: 404, 3: 404 };
-  assert.equal((await get(OTHER_FILM)).statusCode, 502);
+  assert.equal((await get(OTHER_FILM)).statusCode, 404);
 });
 
 test("a jump moves to another list when a channel took this one", async (t) => {
@@ -207,4 +208,50 @@ test("a second person watching the same film gets a place of their own", async (
   one.destroy();
   two.destroy();
   assert.equal(await settled(d), 0);
+});
+
+test("a refused film is reported as refused, not as full, and is asked for again later", async (t) => {
+  const { d, get, body, gateway } = await setup(t, { lists: 2, timing: { refusedMs: 300 } });
+  d.fail = { 1: 500, 2: 500 };
+  d.text = "Streaming error: 403 Client Error: Forbidden for url: http://provider.example/movie/user/secret/1.mkv";
+  assert.equal((await get()).statusCode, 404);
+  assert.equal(d.opens.length, 2, "both lists were tried");
+  for (let i = 0; i < 5; i += 1) assert.equal((await get()).statusCode, 404);
+  assert.equal(d.opens.length, 2, "repeats do not reach the provider");
+  assert.equal(gateway.stats.full, 0);
+  assert.equal(gateway.problems.length, 1);
+  assert.equal(gateway.problems[0].reason, "the provider answered 403");
+  assert.ok(!JSON.stringify(gateway.problems).includes("secret"));
+  d.fail = {};
+  assert.equal((await get(OTHER_FILM)).statusCode, 200, "other films are not affected");
+  await nap(320);
+  assert.ok((await body(await get())).equals(FILE));
+});
+
+test("a refusal on one list does not hide that the other list is busy", async (t) => {
+  const { d, get } = await setup(t, { lists: 2 });
+  d.live[1] = 1;
+  d.fail = { 2: 500 };
+  d.text = "Streaming error: 403 Client Error: Forbidden";
+  assert.equal((await get()).statusCode, 404);
+  assert.equal((await get()).statusCode, 503);
+  d.live[1] = 0;
+  assert.equal((await get()).statusCode, 200);
+});
+
+test("a web page is never passed on as a film", async (t) => {
+  const { d, get } = await setup(t, { lists: 2 });
+  d.page = true;
+  assert.equal((await get()).statusCode, 404);
+  assert.equal(await settled(d), 0);
+});
+
+test("a film refused while jumping ends with a clear answer", async (t) => {
+  const { d, get, body, gateway } = await setup(t, { lists: 1, timing: { seekLimitMs: 5000 } });
+  await body(await get(FILM, { range: "bytes=0-99" }));
+  d.fail = { 1: 500 };
+  d.text = "Streaming error: 403 Client Error: Forbidden";
+  assert.equal((await get(FILM, { range: "bytes=100-" })).statusCode, 404);
+  assert.equal(d.opens.length, 5);
+  assert.equal(gateway.problems.length, 1);
 });

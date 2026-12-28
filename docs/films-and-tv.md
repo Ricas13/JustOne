@@ -76,6 +76,7 @@ A title that leaves your lists keeps its file for 7 days. If more than 10% would
 | "installed … but not switched on yet" | Step 3 is not finished |
 | "bridge is not reachable" | The plugin is off, or Dispatcharr is not on `media_net`. Films are refused; Live TV carries on |
 | A film does not start, the player shows an error | Usually every connection is in use. The page shows how many are free |
+| "Did not play … the provider answered 403" or 404 | The provider lists this title but refuses to send it. JustOne tries your other lists first, and asks again after a minute. No setting can fix it |
 | "Dispatcharr cannot recognise this login" | That list is not used for films. Its Live TV account is left as it was |
 | An app cannot play, but the Jellyfin website can | The app opens the address in the file itself. Set `VOD_PUBLIC_URL` to one that it can reach on your home network, and publish port 8100 there. Never expose it to the internet |
 
