@@ -1,4 +1,5 @@
 import http from "node:http";
+import { nextSlot, parseTimes, scanTimes } from "./scan-schedule.js";
 import { config, withInternalKey, withStreamProxyKey } from "./config.js";
 import { dispatcharrAutoSyncManager } from "./dispatcharr-auto-sync-manager.js";
 import { refreshManager } from "./refresh-manager.js";
@@ -129,6 +130,7 @@ async function readSettings() {
   return {
     accountRefreshMinutes: Number.isFinite(minutes) && minutes >= 0 ? minutes : config.accounts.refreshMinutes,
     accountWarnings: normaliseWarningDays(stored.accountWarnings || {}),
+    scanTimes: scanTimes(stored),
   };
 }
 
@@ -140,6 +142,7 @@ async function updateSettings(body = {}) {
     if (!Number.isFinite(minutes) || minutes < 0 || minutes > 7 * 24 * 60) throw new Error("accountRefreshMinutes must be between 0 and 10080");
     next.accountRefreshMinutes = Math.floor(minutes);
   }
+  if (body.scanTimes !== undefined) next.scanTimes = parseTimes(body.scanTimes);
   if (body.accountWarnings !== undefined) {
     const warn = normaliseWarningDays(body.accountWarnings || {});
     const wantedAmber = Number(body.accountWarnings?.amber ?? body.accountWarnings?.amberDays);
@@ -271,9 +274,12 @@ export function createAdminServer() {
         return json(res, 200, refreshManager.status());
       }
       if (req.method === "GET" && path === "/api/refresh/config") {
+        const times = scanTimes((await loadState()).settings);
+        const next = nextSlot(times, config.scan.timeZone, Date.now());
         return json(res, 200, {
-          providerRefreshMinutes: config.providerRefreshMinutes,
-          dlhdRefreshMinutes: config.dlhdRefreshMinutes,
+          scanTimes: times,
+          scanTimeZone: config.scan.timeZone,
+          nextScan: next && new Date(next).toISOString(),
           providerCacheMaxAgeMinutes: config.providerCacheMaxAgeMinutes,
           dispatcharrAutoSyncEnabled: config.dispatcharr.autoSyncEnabled === true && config.dispatcharr.applyEnabled === true,
           dispatcharrEpgRefreshHours: config.dispatcharr.epgRefreshHours,

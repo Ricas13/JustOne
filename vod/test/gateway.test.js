@@ -42,8 +42,8 @@ async function setup(t, { lists = 3, livePeak = 0, spare = 0, timing = {}, start
     const u = new URL(req.url, "http://x"), n = Number(u.searchParams.get("m3u_account_id"));
     d.opens.push(n);
     if (d.page) { res.writeHead(200, { "content-type": "text/html; charset=UTF-8" }); return res.end("<html>"); }
-    if (d.fail[n]) { res.writeHead(d.fail[n]); return res.end(d.text); }
-    if (used(n) >= 1) { d.over += 1; res.writeHead(503); return res.end(); }
+    if (d.fail[n]) { res.writeHead(d.fail[n], { "content-type": "text/html; charset=utf-8" }); return res.end(d.text); }
+    if (used(n) >= 1) { d.over += 1; res.writeHead(503, { "content-type": "text/html; charset=utf-8" }); return res.end("No available stream"); }
     d.films[n] = (d.films[n] || 0) + 1;
     d.peak = Math.max(d.peak, Object.values(d.films).reduce((a, b) => a + b, 0));
     res.on("close", () => { d.films[n] -= 1; });
@@ -246,12 +246,24 @@ test("a web page is never passed on as a film", async (t) => {
   assert.equal(await settled(d), 0);
 });
 
-test("a film refused while jumping ends with a clear answer", async (t) => {
+test("a jump waits while the provider still counts the old connection", async (t) => {
   const { d, get, body, gateway } = await setup(t, { lists: 1, timing: { seekLimitMs: 5000 } });
+  await body(await get(FILM, { range: "bytes=0-99" }));
+  for (const [status, text] of [[500, "Streaming error: 403 Client Error: Forbidden"], [429, "Connection limit exceeded for profile"]]) {
+    d.fail = { 1: status };
+    d.text = text;
+    setTimeout(() => { d.fail = {}; }, 1800);
+    assert.ok((await body(await get(FILM, { range: "bytes=100-" }))).equals(FILE.subarray(100)));
+  }
+  assert.equal(gateway.problems.length, 0);
+});
+
+test("a film refused while jumping ends with a clear answer", async (t) => {
+  const { d, get, body, gateway } = await setup(t, { lists: 1, timing: { seekLimitMs: 900 } });
   await body(await get(FILM, { range: "bytes=0-99" }));
   d.fail = { 1: 500 };
   d.text = "Streaming error: 403 Client Error: Forbidden";
-  assert.equal((await get(FILM, { range: "bytes=100-" })).statusCode, 404);
-  assert.equal(d.opens.length, 5);
+  assert.equal((await get(FILM, { range: "bytes=100-" })).statusCode, 502);
+  assert.equal(gateway.problems[0].reason, "the provider answered 403");
   assert.equal(gateway.problems.length, 1);
 });

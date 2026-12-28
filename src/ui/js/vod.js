@@ -19,6 +19,7 @@ export default {
       $("#vod", root).innerHTML = `
       ${s.error ? `<div class="callout bad">Building: ${esc(s.error)}</div>` : ""}
       ${p.error ? `<div class="callout bad">Playback: ${esc(p.error)}</div>` : ""}
+      ${s.busy ? `<div class="callout">Reading a large list, so the library numbers below can be a few minutes old. Films keep playing.</div>` : ""}
       ${s.lastPublish?.blocked ? `<div class="callout warn">${num(s.lastPublish.blocked)} files would be removed because their titles left your lists. That is a lot at once, so nothing was removed. <button class="btn" data-do="removal">Remove them</button></div>` : ""}
       ${tooFew ? `<div class="callout warn">Your ${num(p.total)} connections are all kept for Live TV (${num(set.livePeak)} at its busiest and ${num(set.spare)} spare), so no film can start. Add lists, or lower these numbers in Settings.</div>` : ""}
       <div class="grid g-kpi">
@@ -52,7 +53,7 @@ export default {
       clearTimeout(timer);
       try {
         const next = await call("/status");
-        if (next.held.length) held = await call("/held?limit=20"); else held = [];
+        if (!next.held.length) held = []; else if (!next.busy) held = await call("/held?limit=20").catch(() => held);
         s = next;
         if (alive && (force || !root.querySelector("button:focus"))) render();
       } catch (e) { if (alive) $("#vod", root).innerHTML = `<div class="callout bad">${esc(e.message)}</div>`; }

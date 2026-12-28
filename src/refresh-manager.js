@@ -1,11 +1,8 @@
-import { refreshCatalog } from "./catalog.js";
-import { finalizeSnapshot, syncGuideEvents } from "./finalize.js";
-import { loadProviderOrders } from "./provider-order.js";
-import { loadGuide, loadState, saveGuide, saveSnapshot } from "./store.js";
+import { runScanInThread } from "./scan.js";
 
 function now() { return new Date().toISOString(); }
 
-export function createRefreshManager(runRefresh = refreshCatalog, { finalize = runRefresh === refreshCatalog } = {}) {
+export function createRefreshManager(runRefresh = runScanInThread) {
   let currentPromise = null;
   const completionListeners = new Set();
   let status = {
@@ -57,27 +54,7 @@ export function createRefreshManager(runRefresh = refreshCatalog, { finalize = r
     console.log(`[refresh ${id}] started (${reason}; sourceMode=${sourceMode})`);
     currentPromise = (async () => {
       try {
-        const raw = await runRefresh({ onProgress: updateProgress, ...options, sourceMode });
-        let result = raw;
-
-        if (finalize) {
-          const state = await loadState();
-          const providerOrders = await loadProviderOrders();
-          const finalized = finalizeSnapshot(raw, state, { providerOrders });
-          result = finalized.snapshot;
-
-          // refreshCatalog builds static EPG from provider XMLTV and fills uncovered
-          // linear time slots from the DLHD schedule. The final pass synchronizes
-          // only genuine standalone event-channel metadata/artwork.
-          const guide = syncGuideEvents(await loadGuide(), result.channels);
-          await saveGuide(guide);
-          console.log(`[refresh ${id}] event metadata synchronized for ${result.channels.filter((x) => x.referenceKind === "event").length} event channel(s)`);
-          await saveSnapshot(result);
-
-          for (const [country, info] of Object.entries(result.lineupOrdering || {})) {
-            console.log(`[refresh ${id}] ${country} lineup: ${info.matched}/${info.total} ordered by ${info.provider || "provider reference"}; ${info.unmatched} fallback alphabetical`);
-          }
-        }
+        const result = await runRefresh({ onProgress: updateProgress, ...options, sourceMode, id });
 
         if (result.dlhdStatus?.enabled) {
           const d = result.dlhdStatus;
