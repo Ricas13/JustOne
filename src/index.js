@@ -2,6 +2,7 @@ import { createArtworkServer } from "./artwork-server.js";
 import { config } from "./config.js";
 import { dispatcharrAutoSyncManager } from "./dispatcharr-auto-sync-manager.js";
 import { refreshManager } from "./refresh-manager.js";
+import { createScanSchedule } from "./scan-schedule.js";
 import { accountManager, createAdminServer, createInternalServer, streamManager } from "./server.js";
 
 if (!config.adminKey) {
@@ -28,7 +29,6 @@ artworkServer.listen(artworkPort, config.internalBindAddress, () => {
   console.log(`JustOne event artwork listening on ${config.internalBindAddress}:${artworkPort} (media_net only)`);
 });
 
-console.log(`Refresh cadence: providers every ${config.providerRefreshMinutes} min; DLHD every ${config.dlhdRefreshMinutes} min`);
 console.log(`Native stream proxy: ${config.streamProxy.enabled ? "enabled" : "disabled"}; master M3U mode: ${config.streamProxy.enabled && config.streamProxy.masterEnabled ? "proxy" : "legacy variants"}`);
 console.log(`Dispatcharr auto-sync: ${config.dispatcharr.autoSyncEnabled && config.dispatcharr.applyEnabled ? "enabled" : "disabled"}`);
 
@@ -39,27 +39,15 @@ refreshManager.onComplete(({ reason }) => {
   }
 });
 
-setTimeout(() => refreshManager.start("startup", { sourceMode: "auto" }), 250);
+// A restart reuses the saved channel list. Only a missed scan, or a new installation, scans now.
+const scanSchedule = createScanSchedule({ manager: refreshManager });
+setTimeout(scanSchedule.tick, 250);
+setInterval(scanSchedule.tick, 30 * 1000).unref();
 
 // Account metadata runs on its own schedule, independent of playlist downloads.
 // A short tick re-reads the (UI-editable) interval, so a change applies without a restart.
 setTimeout(() => accountManager.refreshDue(), 4000).unref();
 setInterval(() => accountManager.refreshDue(), 5 * 60 * 1000).unref();
-
-if (config.providerRefreshMinutes > 0) {
-  setInterval(() => {
-    accountManager.refreshDue();
-    const result = refreshManager.start("provider-scheduled", { sourceMode: "network" });
-    if (!result.started) console.log("Provider refresh skipped because another refresh is still running");
-  }, config.providerRefreshMinutes * 60 * 1000).unref();
-}
-
-if (config.dlhdRefreshMinutes > 0) {
-  setInterval(() => {
-    const result = refreshManager.start("dlhd-scheduled", { sourceMode: "cache" });
-    if (!result.started) console.log("DLHD refresh skipped because another refresh is still running");
-  }, config.dlhdRefreshMinutes * 60 * 1000).unref();
-}
 
 for (const signal of ["SIGINT", "SIGTERM"]) {
   process.on(signal, () => {

@@ -65,7 +65,9 @@ test("adding a playlist fetches account info in the background; providers API ne
   assert.equal((await call("/api/settings", { method: "PUT", body: { accountRefreshMinutes: -1 } })).status, 400);
   const saved = await call("/api/settings", { method: "PUT", body: { accountRefreshMinutes: 60, accountWarnings: { amber: 45, orange: 10 } } });
   assert.equal(saved.status, 200);
-  assert.deepEqual(saved.body, { accountRefreshMinutes: 60, accountWarnings: { amber: 45, orange: 10 } });
+  assert.deepEqual(saved.body, { accountRefreshMinutes: 60, accountWarnings: { amber: 45, orange: 10 }, scanTimes: ["05:00", "13:00", "21:00"] });
+  assert.equal((await call("/api/settings", { method: "PUT", body: { scanTimes: "25:00" } })).status, 400);
+  assert.deepEqual((await call("/api/settings", { method: "PUT", body: { scanTimes: "6:30, 20:00" } })).body.scanTimes, ["06:30", "20:00"]);
 
   const page = await fetch(`${base}/admin`);
   assert.equal(page.status, 200);

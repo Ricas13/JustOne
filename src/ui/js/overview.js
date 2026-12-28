@@ -92,9 +92,9 @@ export default {
 
       <section class="grid g-2">
         <div class="card"><div class="card-head"><div><h2>Dispatcharr synchronisation</h2><p>Full push after every successful JustOne refresh</p></div><a href="#/dispatcharr" data-go="dispatcharr" class="btn sm">Open</a></div>${dispatcharrCard(cfg, health?.dispatcharrAutoSync)}</div>
-        <div class="card"><div class="card-head"><div><h2>Automatic refresh schedules</h2><p>Independent timers; configurable via environment or Settings</p></div></div>
-          <dl class="kv"><dt>Provider playlists</dt><dd>${esc(cfg ? minutesLabel(cfg.providerRefreshMinutes) : "—")}</dd>
-          <dt>DLHD reference</dt><dd>${esc(cfg ? minutesLabel(cfg.dlhdRefreshMinutes) : "—")}</dd>
+        <div class="card"><div class="card-head"><div><h2>Automatic refresh schedules</h2><p>Channel scans run at fixed times, not at every restart. Change them in Settings.</p></div></div>
+          <dl class="kv"><dt>Channel scans</dt><dd>${esc(cfg ? cfg.scanTimes.join(", ") || "Off" : "—")}</dd>
+          <dt>Next scan</dt><dd>${esc(cfg?.nextScan ? new Date(cfg.nextScan).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "—")}</dd>
           <dt>Provider accounts</dt><dd>${esc(settings ? minutesLabel(settings.accountRefreshMinutes) : "—")}</dd>
           <dt>Dispatcharr EPG fallback</dt><dd>${cfg ? `${esc(cfg.dispatcharrEpgRefreshHours || 24)} h` : "—"}</dd></dl></div>
       </section>`;

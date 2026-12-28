@@ -47,4 +47,5 @@ Node.js 20 or newer is required, and 22.13 or newer for the tests under `vod/`.
 
 - Everything under `/data` (snapshots, caches, settings) is generated and can be rebuilt by a refresh.
 - A refresh can take several minutes with large sources; the last good result keeps being served meanwhile.
+- Scans run at fixed times (05:00, 13:00 and 21:00 Lisbon time; change them under Settings). A restart serves the saved result and does not scan, unless one was missed. After an update that changes how channels are matched, press **Refresh catalogue**.
 - Channel ordering rules are described in `docs/channel-ordering.md`.

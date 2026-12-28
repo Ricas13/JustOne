@@ -8,6 +8,12 @@ function boolEnv(name, fallback = false) {
   if (value == null || value === "") return fallback;
   return /^(1|true|yes|on)$/i.test(value);
 }
+function timeZoneEnv(name, fallback) {
+  try { return new Intl.DateTimeFormat("en", { timeZone: process.env[name] || fallback }).resolvedOptions().timeZone; } catch {
+    console.warn(`${name} is not a known time zone; using ${fallback}`);
+    return fallback;
+  }
+}
 function cleanUrl(value, fallback = "") {
   return String(value || fallback).replace(/\/+$/, "");
 }
@@ -31,8 +37,7 @@ export const config = {
   dataDir: path.resolve(process.env.DATA_DIR || "./data"),
   adminKey: String(process.env.ADMIN_KEY || ""),
 
-  providerRefreshMinutes: intEnv("PROVIDER_REFRESH_MINUTES", 24 * 60),
-  dlhdRefreshMinutes: intEnv("DLHD_REFRESH_MINUTES", 8 * 60),
+  scan: { times: process.env.SCAN_TIMES ?? "05:00,13:00,21:00", timeZone: timeZoneEnv("SCAN_TIMEZONE", "Europe/Lisbon") },
   providerCacheMaxAgeMinutes: intEnv("PROVIDER_CACHE_MAX_AGE_MINUTES", 24 * 60),
 
   accounts: {
